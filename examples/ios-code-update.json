@@ -1,0 +1,12 @@
+{
+  "baseline_app": "../out/installed",
+  "signed_app": "../out/update/Example.app",
+  "installed_bundle_id": "org.example.app.debug",
+  "binary": "../out/build/Example",
+  "dsym": "../out/build/Example.dSYM",
+  "source_map": {
+    "/build/src": "../out/source"
+  },
+  "breakpoint": "MyChangedFunction",
+  "expect_function": "MyChangedFunction"
+}

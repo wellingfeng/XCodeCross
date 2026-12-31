@@ -119,34 +119,54 @@ class LldbAsync(unittest.IsolatedAsyncioTestCase):
         proc.kill.assert_called_once()
         proc.wait.assert_awaited_once()
 
+    @staticmethod
+    def fake_dvt(pc):
+        context = AsyncMock()
+        context.__aenter__.return_value = pc
+        return patch.dict(sys.modules, {
+            "pymobiledevice3.services.dvt.instruments.dvt_provider": SimpleNamespace(
+                DvtProvider=Mock(return_value=AsyncMock())
+            ),
+            "pymobiledevice3.services.dvt.instruments.process_control": SimpleNamespace(
+                ProcessControl=Mock(return_value=context)
+            ),
+        })
+
     async def test_debugger_reuses_a_pid_and_resumes_only_its_own_failed_launch(self):
-        for pid in (0, 77):
+        for pid, foreground in ((0, False), (77, False), (0, True), (77, True)):
             pc = AsyncMock()
             pc.process_identifier_for_bundle_identifier.side_effect = [pid, 77]
             pc.launch.return_value = 77
             pc.is_debuggable.return_value = True
-            context = AsyncMock()
-            context.__aenter__.return_value = pc
-            modules = {
-                "pymobiledevice3.services.dvt.instruments.dvt_provider": SimpleNamespace(
-                    DvtProvider=Mock(return_value=AsyncMock())
-                ),
-                "pymobiledevice3.services.dvt.instruments.process_control": SimpleNamespace(
-                    ProcessControl=Mock(return_value=context)
-                ),
-            }
-            with patch.dict(sys.modules, modules), self.assertRaisesRegex(RuntimeError, "failed"):
-                async with bridge._debug_pid(None, "org.example.app", ["-test"]) as attached:
+            with self.fake_dvt(pc), self.assertRaisesRegex(RuntimeError, "failed"):
+                async with bridge._debug_pid(None, "org.example.app", ["-test"], foreground=foreground) as attached:
                     self.assertEqual(attached, 77)
                     raise RuntimeError("failed")
             if pid:
-                pc.launch.assert_not_called()
+                if foreground:
+                    pc.launch.assert_awaited_once_with(
+                        bundle_id="org.example.app", arguments=[], kill_existing=False, start_suspended=False
+                    )
+                else:
+                    pc.launch.assert_not_called()
                 pc.resume.assert_not_called()
             else:
                 pc.launch.assert_awaited_once_with(
                     bundle_id="org.example.app", arguments=["-test"], kill_existing=False, start_suspended=True
                 )
                 pc.resume.assert_awaited_once_with(77)
+
+    async def test_foreground_refuses_changed_pid_and_non_debuggable_process(self):
+        for debuggable in (True, False):
+            pc = AsyncMock()
+            pc.process_identifier_for_bundle_identifier.return_value = 77
+            pc.is_debuggable.return_value = debuggable
+            pc.launch.return_value = 99
+            with self.fake_dvt(pc), self.assertRaises(XCrossDeviceError):
+                async with bridge._debug_pid(None, "org.example.app", None, foreground=True):
+                    self.fail("Must not attach")
+            self.assertEqual(pc.launch.await_count, int(debuggable))
+            pc.resume.assert_not_called()
 
 
 if __name__ == "__main__":

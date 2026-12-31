@@ -20,6 +20,8 @@ PATHS = {
     "dsym": ".dSYM 目录或裸 DWARF 文件",
     "output": "stage 生成的待签 IPA",
     "signed_ipa": "已有开发签名的 IPA，供 install 使用",
+    "baseline_app": "已安装调试版的原始元数据目录，含 Info.plist、签名清单和描述文件",
+    "signed_app": "同一安装身份的新开发签名 .app，仅供 code-update 使用",
     "project": ".uproject、.xcodeproj 或 .xcworkspace",
     "engine_root": "含 Engine 的引擎根目录或 Engine 目录",
     "build_dir": "原生 Xcode 项目构建目录",
@@ -57,12 +59,14 @@ def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="xcross debug", description="Windows iOS 取包、构建、签装和 LLDB 调试")
     p.add_argument("action", choices=(
         "plan", "fetch", "build", "symbols", "extract", "stage", "sideloadly", "install", "status",
-        "resources", "offline", "check", "attach", "smoke",
+        "code-update", "resources", "offline", "check", "attach", "smoke",
     ))
     p.add_argument("--config", type=Path, help="本地 JSON 配置，命令行参数优先")
     p.add_argument("--json", action="store_true", help="单个 JSON 结果，交互 attach 除外")
-    p.add_argument("--dry-run", action="store_true", help="resources 仅离线清点文件")
+    p.add_argument("--dry-run", action="store_true", help="resources 或 code-update 仅离线检查")
+    p.add_argument("--renew-profile", action="store_true", help="仅 code-update，允许同时更新同团队同权限的开发描述文件")
     p.add_argument("--frameworks-only", action="store_true", help="extract 仅展开框架，不写入 binary")
+    p.add_argument("--foreground", action="store_true", help="smoke/attach 附加前请求把已有调试进程切回前台")
     for key, help_text in {**PATHS, **TEXT}.items():
         flags = ["--" + key.replace("_", "-")]
         if key == "breakpoint":
@@ -97,10 +101,16 @@ def load_config(args: argparse.Namespace) -> dict[str, Any]:
     valid = {*PATHS, *TEXT, *ARRAYS, "source_map", "resources", "allow_team_suffix", "timeout"}
     if unknown := set(config) - valid:
         raise ValueError(f"无法识别的配置项: {', '.join(sorted(unknown))}")
-    if args.dry_run and args.action != "resources":
-        raise ValueError("--dry-run 仅适用于 resources。使用 plan 预览配置。")
+    if args.dry_run and args.action not in ("resources", "code-update"):
+        raise ValueError("--dry-run 仅适用于 resources 或 code-update。使用 plan 预览配置。")
+    if args.renew_profile and args.action != "code-update":
+        raise ValueError("--renew-profile 仅适用于 code-update。")
     if args.frameworks_only and args.action != "extract":
         raise ValueError("--frameworks-only 仅适用于 extract。")
+    if args.foreground:
+        if args.action not in ("smoke", "attach"):
+            raise ValueError("--foreground 仅适用于 smoke 或 attach。")
+        config["foreground"] = True
     if args.json and args.action == "attach":
         raise ValueError("attach 是交互命令。自动验证请使用 smoke --json。")
     for key in (*PATHS, *TEXT, "allow_team_suffix", "timeout"):

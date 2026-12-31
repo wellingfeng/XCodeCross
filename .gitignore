@@ -175,3 +175,6 @@ htmlcov/
 ._*
 Thumbs.db
 Desktop.ini
+
+# Local iPhone recordings can contain app symbols and source paths.
+xcross-runs/

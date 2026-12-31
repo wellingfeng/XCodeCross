@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<WpaProfileContainer xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" Version="2" xmlns="http://tempuri.org/SerializableElement.xsd">
+  <Content xsi:type="WpaProfile2">
+    <Sessions><Session Index="0"><FileReferences /></Session></Sessions>
+    <Views>
+      <View Guid="293b2895-34c4-47f5-a942-fbfb342b1fed" Title="iOS samples" IsVisible="true">
+        <Graphs>
+          <Graph Guid="13592e58-8ed7-4ea9-a51e-ffb124ab052b" LayoutStyle="DataTable" Color="#FF1567C0" GraphHeight="450" IsShown="true">
+            <Preset Name="iOS CPU samples" BarGraphIntervalCount="50" GraphColumnCount="9" KeyColumnCount="0" LeftFrozenColumnCount="0" RightFrozenColumnCount="0">
+              <MetadataEntries>
+                <MetadataEntry Guid="b6cc607d-c420-4dfe-846d-ec9c5e09b281" Name="TimeStamp" ColumnMetadata="StartTime" />
+                <MetadataEntry Guid="10529ffc-769d-477e-909a-aadb8147ef09" Name="Weight" ColumnMetadata="Duration" />
+              </MetadataEntries>
+              <HighlightEntries />
+              <Columns>
+                <Column Guid="b6cc607d-c420-4dfe-846d-ec9c5e09b281" Name="TimeStamp" Width="135" IsVisible="true" />
+                <Column Guid="b1e5d6cf-8147-42f7-9bd6-728ce6ea4476" Name="Process" Width="155" IsVisible="true" />
+                <Column Guid="e4b7e1a5-5bae-4157-b9d7-36c58cbeab28" Name="Process ID" Width="84" IsVisible="true" />
+                <Column Guid="f7a2c3b1-6d8e-4a9f-b5c2-1e3d7f8a9b0c" Name="Thread Name" Width="170" IsVisible="true" />
+                <Column Guid="2ead4e1c-d9c8-427c-b9eb-23e5f17e5ad3" Name="Thread ID" Width="85" IsVisible="true" />
+                <Column Guid="374b0856-7742-4509-84b5-36e90c1bcfe5" Name="Module" Width="160" IsVisible="true" />
+                <Column Guid="cf06ada3-1678-4fb6-8ee6-c2f26be99424" Name="Function" Width="320" IsVisible="true" />
+                <Column Guid="c0b3dfde-7693-4dc8-bdab-9eb32189e545" Name="Stack" Width="480" IsVisible="true" />
+                <Column Guid="10529ffc-769d-477e-909a-aadb8147ef09" Name="Weight" Width="100" IsVisible="true" />
+              </Columns>
+            </Preset>
+          </Graph>
+        </Graphs>
+        <SessionIndices><SessionIndex>0</SessionIndex></SessionIndices>
+      </View>
+    </Views>
+  </Content>
+</WpaProfileContainer>

@@ -26,6 +26,7 @@ pub struct DeviceSummary {
     pub build_version: Option<String>,
     pub cpu_architecture: Option<String>,
     pub ecid: Option<u64>,
+    pub paired: Option<bool>,
     pub developer_mode_enabled: Option<bool>,
     pub probe_warning: Option<String>,
 }
@@ -34,6 +35,7 @@ pub struct ResolvedDevice {
     pub udid: String,
     pub provider: UsbmuxdProvider,
     pub product_version: String,
+    pub build_version: Option<String>,
     pub ecid: Option<u64>,
     pub device_name: Option<String>,
     pub product_type: Option<String>,
@@ -180,13 +182,26 @@ pub async fn list_devices() -> Result<Vec<DeviceSummary>, AppError> {
             build_version: None,
             cpu_architecture: None,
             ecid: None,
+            paired: None,
             developer_mode_enabled: None,
             probe_warning: None,
         };
         match LockdownClient::connect(&provider).await {
             Ok(mut lc) => {
-                if let Ok(pf) = provider.get_pairing_file().await {
-                    let _ = lc.start_session(&pf).await;
+                match provider.get_pairing_file().await {
+                    Ok(pf) => match lc.start_session(&pf).await {
+                        Ok(_) => {
+                            summary.paired = Some(true);
+                        }
+                        Err(e) => {
+                            summary.paired = Some(false);
+                            summary.probe_warning = Some(format!("配对会话未建立（请解锁设备并点击信任此电脑）: {e}"));
+                        }
+                    },
+                    Err(e) => {
+                        summary.paired = Some(false);
+                        summary.probe_warning = Some(format!("未找到设备配对记录（请解锁设备并信任此电脑）: {e}"));
+                    }
                 }
                 if let Ok(PlistValue::Dictionary(vals)) = lc.get_value(None, None).await {
                     summary.name = vals.get("DeviceName").and_then(|v| v.as_string()).map(Into::into);
@@ -198,13 +213,16 @@ pub async fn list_devices() -> Result<Vec<DeviceSummary>, AppError> {
                         .get("UniqueChipID")
                         .and_then(|v| v.as_unsigned_integer());
                 }
-                if let Ok(mut amfi) = AmfiClient::connect(&provider).await {
-                    if let Ok(status) = amfi.get_developer_mode_status().await {
-                        summary.developer_mode_enabled = Some(status);
+                if summary.paired == Some(true) {
+                    if let Ok(mut amfi) = AmfiClient::connect(&provider).await {
+                        if let Ok(status) = amfi.get_developer_mode_status().await {
+                            summary.developer_mode_enabled = Some(status);
+                        }
                     }
                 }
             }
             Err(e) => {
+                summary.paired = Some(false);
                 summary.probe_warning = Some(e.to_string());
             }
         }
@@ -236,21 +254,50 @@ pub async fn resolve_device(udid: Option<&str>) -> Result<ResolvedDevice, AppErr
     let mut lc = LockdownClient::connect(&provider)
         .await
         .map_err(|e| AppError::from_idevice(e, exit_code::PAIR_OR_DEVMODE_ERROR))?;
-    if let Ok(pf) = provider.get_pairing_file().await {
-        let _ = lc.start_session(&pf).await;
-    }
+    let pf = provider
+        .get_pairing_file()
+        .await
+        .map_err(|e| {
+            AppError::from_idevice(e, exit_code::PAIR_OR_DEVMODE_ERROR)
+                .with_hint("请解锁 iPhone/iPad 并在屏幕上点击“信任此电脑”完成配对。")
+        })?;
+    lc.start_session(&pf)
+        .await
+        .map_err(|e| {
+            AppError::from_idevice(e, exit_code::PAIR_OR_DEVMODE_ERROR)
+                .with_hint("无法建立设备配对会话，请确认设备已解锁并已信任当前电脑。")
+        })?;
     let vals = lc
         .get_value(None, None)
         .await
-        .ok()
-        .and_then(|v| v.into_dictionary())
-        .unwrap_or_default();
+        .map_err(|e| {
+            AppError::from_idevice(e, exit_code::PAIR_OR_DEVMODE_ERROR)
+                .with_hint("无法读取设备基础信息（ProductVersion），请解锁设备后重试。")
+        })?
+        .into_dictionary()
+        .ok_or_else(|| {
+            AppError::new(
+                exit_code::PAIR_OR_DEVMODE_ERROR,
+                "设备 Lockdown 返回了非字典结构，无法确认 iOS 版本",
+            )
+        })?;
 
     let product_version = vals
         .get("ProductVersion")
         .and_then(|v| v.as_string())
-        .unwrap_or("0.0")
+        .filter(|s| !s.trim().is_empty())
+        .ok_or_else(|| {
+            AppError::new(
+                exit_code::PAIR_OR_DEVMODE_ERROR,
+                "未能读取设备 ProductVersion（设备可能处于锁屏或未配对状态）",
+            )
+            .with_hint("请解锁设备并确认已信任此电脑后重试。")
+        })?
         .to_string();
+    let build_version = vals
+        .get("BuildVersion")
+        .and_then(|v| v.as_string())
+        .map(|s| s.to_string());
     let ecid = vals
         .get("UniqueChipID")
         .and_then(|v| v.as_unsigned_integer());
@@ -267,6 +314,7 @@ pub async fn resolve_device(udid: Option<&str>) -> Result<ResolvedDevice, AppErr
         udid: dev.udid,
         provider,
         product_version,
+        build_version,
         ecid,
         device_name,
         product_type,
@@ -549,8 +597,15 @@ pub async fn prepare_device(
 
     let tunnel_res = if test_tunnel {
         match open_dvt_transport(Some(&dev.udid)).await {
-            Ok(t) => json!({ "ok": true, "transport": t.transport_name(), "udid": t.udid() }),
-            Err(e) => json!({ "ok": false, "error": e.message, "hint": e.hint }),
+            Ok(mut t) => {
+                let transport_name = t.transport_name().to_string();
+                let target_udid = t.udid().to_string();
+                match t.connect_dvt().await {
+                    Ok(_) => json!({ "ok": true, "dvt_verified": true, "transport": transport_name, "udid": target_udid }),
+                    Err(e) => json!({ "ok": false, "dvt_verified": false, "transport": transport_name, "error": e.message, "hint": e.hint }),
+                }
+            }
+            Err(e) => json!({ "ok": false, "dvt_verified": false, "error": e.message, "hint": e.hint }),
         }
     } else {
         json!({ "ok": true, "skipped": true })

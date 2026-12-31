@@ -129,7 +129,7 @@ async def run_debug_proxy(
 
 
 @contextlib.asynccontextmanager
-async def _debug_pid(provider: Any, bundle_id: str, launch_args: list[str] | None):
+async def _debug_pid(provider: Any, bundle_id: str, launch_args: list[str] | None, *, foreground: bool = False):
     from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
     from pymobiledevice3.services.dvt.instruments.process_control import ProcessControl
 
@@ -143,6 +143,13 @@ async def _debug_pid(provider: Any, bundle_id: str, launch_args: list[str] | Non
         try:
             if not pid or pid <= 0 or not await pc.is_debuggable(pid):
                 raise XCrossDeviceError("DVT 未确认目标进程允许调试。", code=ExitCode.SIGNING_ERROR)
+            if foreground and not launched:
+                # A background game can accept an attach while its frame loop is suspended.
+                active = await pc.launch(
+                    bundle_id=bundle_id, arguments=[], kill_existing=False, start_suspended=False,
+                )
+                if active != pid:
+                    raise XCrossDeviceError("切回前台后 DVT 返回的 PID 已改变，已停止附加。")
             yield int(pid)
         except BaseException:
             # Do not leave a process we just started waiting for a failed debugger.
@@ -161,6 +168,7 @@ async def live_session(
     *,
     interactive: bool = False,
     launch_args: list[str] | None = None,
+    foreground: bool = False,
     extra: list[str] | None = None,
     timeout: float = 300,
     out: Path | None = None,
@@ -180,7 +188,7 @@ async def live_session(
             result = await execute_lldb(target, cmds, timeout=timeout, out=out, echo=echo)
         else:
             assert remote is not None
-            async with _debug_pid(provider, app["bundle_id"], launch_args) as pid:
+            async with _debug_pid(provider, app["bundle_id"], launch_args, foreground=foreground) as pid:
                 cmds = attach_commands(target, port, remote, pid, breakpoints, batch=not interactive, extra=extra)
                 result = await execute_lldb(
                     target, cmds, interactive=interactive, timeout=timeout, out=out, echo=echo,

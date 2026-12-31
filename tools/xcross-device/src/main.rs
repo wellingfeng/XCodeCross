@@ -113,7 +113,11 @@ enum Commands {
         filter: Option<String>,
     },
     /// Kill running process by bundle ID or PID
-    Kill { target: String },
+    Kill {
+        target: String,
+        #[arg(long)]
+        expect_bundle_id: Option<String>,
+    },
     /// Launch installed app via DVT
     Launch {
         bundle_id: String,
@@ -189,6 +193,18 @@ enum Commands {
         bundle_id: Option<String>,
         #[arg(long)]
         binary: Option<PathBuf>,
+        /// Launch bundle suspended over the same RSD session after verifying debugproxy
+        #[arg(long)]
+        launch_suspended: bool,
+        /// Locate running PID for bundle over the same RSD session without launching
+        #[arg(long)]
+        attach_running: bool,
+        /// Disable jetsam memory limit when launching suspended
+        #[arg(long)]
+        disable_memory_limit: bool,
+        /// Do not terminate existing instance when launching suspended
+        #[arg(long)]
+        no_kill_existing: bool,
     },
     /// Launch/attach via native Windows lldb.exe in batch mode
     LldbBatch {
@@ -470,8 +486,11 @@ async fn dispatch(cli: &Cli) -> Result<(String, Value, i32), AppError> {
             let val = services::list_processes(udid, filter.as_deref()).await?;
             Ok(("ps".into(), val, exit_code::OK))
         }
-        Commands::Kill { target } => {
-            let val = services::kill_process(target, udid).await?;
+        Commands::Kill {
+            target,
+            expect_bundle_id,
+        } => {
+            let val = services::kill_process(target, expect_bundle_id.as_deref(), udid).await?;
             Ok(("kill".into(), val, exit_code::OK))
         }
         Commands::Launch {
@@ -600,6 +619,10 @@ async fn dispatch(cli: &Cli) -> Result<(String, Value, i32), AppError> {
             host,
             bundle_id,
             binary,
+            launch_suspended,
+            attach_running,
+            disable_memory_limit,
+            no_kill_existing,
         } => {
             let val = services::run_debug_proxy(
                 udid,
@@ -607,6 +630,10 @@ async fn dispatch(cli: &Cli) -> Result<(String, Value, i32), AppError> {
                 *port,
                 bundle_id.as_deref(),
                 binary.as_deref(),
+                *launch_suspended,
+                *attach_running,
+                *disable_memory_limit,
+                *no_kill_existing,
                 cli.json,
             )
             .await?;

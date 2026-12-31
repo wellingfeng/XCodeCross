@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import io
 import plistlib
 import struct
@@ -39,35 +40,59 @@ def parse_mobileprovision_bytes(raw: bytes) -> dict[str, Any]:
     end = raw.find(b"</plist>", start)
     if start < 0 or end < 0:
         raise ValueError("Could not locate embedded XML plist in mobileprovision")
-    return plistlib.loads(raw[start : end + len(b"</plist>")])
+    try:
+        profile = plistlib.loads(raw[start : end + len(b"</plist>")])
+    except (ExpatError, plistlib.InvalidFileException, ValueError, TypeError) as exc:
+        raise ValueError("Invalid embedded provisioning profile") from exc
+    if not isinstance(profile, dict) or not isinstance(profile.get("Entitlements", {}), dict):
+        raise ValueError("Invalid provisioning profile or entitlement dictionary")
+    return profile
 
 
-def _entitlements_flag(stream: IO[bytes], offset: int, size: int) -> bool | None:
-    """Read the XML entitlement slot only. A code signature is not verified here."""
+def _signature_slots(stream: IO[bytes], offset: int, size: int) -> dict[int, tuple[int, int]]:
+    """Map each embedded blob to its absolute offset and upper size bound."""
     if size < 12:
-        return None
+        return {}
     stream.seek(offset)
     header = stream.read(12)
     if len(header) != 12:
-        return None
+        return {}
     magic, length, count = struct.unpack(">III", header)
     if magic != 0xFADE0CC0 or not 12 + count * 8 <= length <= size or count > 1024:
-        return None
+        return {}
     table = stream.read(count * 8)
     if len(table) != count * 8:
+        return {}
+    entries = sorted(struct.iter_unpack(">II", table), key=lambda row: row[1], reverse=True)
+    slots = {}
+    for slot, pos in entries:
+        if slot in slots or not 12 + len(table) <= pos <= length - 8:
+            return {}
+        slots[slot] = (offset + pos, length - pos)
+        length = pos
+    return slots
+
+
+def _read_slot(stream: IO[bytes], slot: tuple[int, int], magic: int) -> bytes:
+    pos, bound = slot
+    stream.seek(pos)
+    header = stream.read(8)
+    if len(header) != 8:
+        return b""
+    tag, n = struct.unpack(">II", header)
+    if tag != magic or not 8 < n <= min(bound, _MAX_METADATA):
+        return b""
+    data = stream.read(n - 8)
+    return header + data if len(data) == n - 8 else b""
+
+
+def _signing_claims(stream: IO[bytes], offset: int, size: int) -> dict[str, Any] | None:
+    """Read the XML entitlement slot only. A code signature is not verified here."""
+    slot = _signature_slots(stream, offset, size).get(5)
+    if not slot:
         return None
-    slots = [pos for slot, pos in struct.iter_unpack(">II", table) if slot == 5]
-    if len(slots) != 1 or not 12 + len(table) <= slots[0] <= length - 8:
-        return None
-    stream.seek(offset + slots[0])
-    blob = stream.read(8)
-    if len(blob) != 8:
-        return None
-    tag, n = struct.unpack(">II", blob)
-    if tag != 0xFADE7171 or not 8 < n <= min(length - slots[0], _MAX_METADATA):
-        return None
-    xml = stream.read(n - 8)
-    if len(xml) != n - 8:
+    xml = _read_slot(stream, slot, 0xFADE7171)[8:]
+    if not xml:
         return None
     # Isolate malformed plist data, not I/O failures from the executable or ZIP.
     try:
@@ -76,7 +101,133 @@ def _entitlements_flag(stream: IO[bytes], offset: int, size: int) -> bool | None
         return None
     if not isinstance(claims, dict):
         return None
-    return claims.get("get-task-allow") is True
+    return claims
+
+
+def _der_item(stream: io.BytesIO, tag: int | None = None) -> tuple[int, bytes]:
+    """Read one definite-length item in Apple's version 1 entitlement dictionary."""
+    header = stream.read(2)
+    if len(header) != 2 or (tag is not None and header[0] != tag):
+        raise ValueError("无效的 DER 权限字段")
+    kind, size = header
+    if size >= 128:
+        count = size - 128
+        if not 1 <= count <= 4:
+            raise ValueError("无效的 DER 权限长度")
+        raw = stream.read(count)
+        size = int.from_bytes(raw, "big")
+        if len(raw) != count or not raw[0] or not 128 <= size <= _MAX_METADATA:
+            raise ValueError("无效的 DER 权限长度")
+    value = stream.read(size)
+    if len(value) != size:
+        raise ValueError("DER 权限数据不完整")
+    return kind, value
+
+
+def _check_der_identity(data: bytes, image: dict[str, Any]) -> None:
+    # Check identity fields used for an update. Other values can include nested arrays.
+    stream = io.BytesIO(data)
+    root = io.BytesIO(_der_item(stream, 0x70)[1])
+    if stream.read(1) or _der_item(root, 2)[1] != b"\x01":
+        raise ValueError("不支持的 DER 权限版本")
+    items = io.BytesIO(_der_item(root, 0xB0)[1])
+    if root.read(1):
+        raise ValueError("DER 权限字典包含多余数据")
+    expected = {
+        b"application-identifier": (0x0C, image["application_identifier"].encode()),
+        b"com.apple.developer.team-identifier": (0x0C, image["team_identifier"].encode()),
+        b"get-task-allow": (1, b"\xff"),
+    }
+    groups = image.get("keychain_access_groups")
+    if "keychain_access_groups" in image and (
+        not isinstance(groups, list) or not all(isinstance(g, str) and g for g in groups)
+    ):
+        raise ValueError("XML 钥匙串访问组格式无效，无法与 DER 核对")
+    group_key = b"keychain-access-groups"
+    seen = set()
+    while items.tell() < len(items.getvalue()):
+        entry = io.BytesIO(_der_item(items, 0x30)[1])
+        key = _der_item(entry, 0x0C)[1]
+        value = _der_item(entry)
+        if entry.read(1) or key in seen or (key in expected and value != expected[key]):
+            raise ValueError("DER 权限重复、格式错误或与 XML 调试身份不一致")
+        if key == group_key:
+            if value[0] != 0x30 or groups is None:
+                raise ValueError("DER 钥匙串访问组和 XML 不一致")
+            names = io.BytesIO(value[1])
+            for group in groups:
+                if _der_item(names, 0x0C)[1] != group.encode():
+                    raise ValueError("DER 钥匙串访问组和 XML 不一致")
+            if names.read(1):
+                raise ValueError("DER 含多余的钥匙串访问组")
+        seen.add(key)
+    if not expected.keys() <= seen or (groups is not None and group_key not in seen):
+        raise ValueError("DER 缺少调试身份或权限")
+
+
+def check_development_seals(binary: Path, image: dict[str, Any], info: bytes, resources: bytes) -> None:
+    """Offline structural checks only. iOS still verifies the CMS, trust chain and executable."""
+    # Apple TN3126 and xnu/osfmk/kern/cs_blobs.h. Slot 0 is the primary CodeDirectory.
+    with binary.open("rb") as stream:
+        slots = _signature_slots(stream, *image["code_signature_range"])
+        if 0 not in slots:
+            raise ValueError("缺少主 CodeDirectory")
+        hashes = {1: info, 3: resources}
+        for number, tag, label in (
+            (5, 0xFADE7171, "XML entitlements"),
+            (7, 0xFADE7172, "DER entitlements"),
+            (0x10000, 0xFADE0B01, "CMS"),
+        ):
+            blob = _read_slot(stream, slots[number], tag) if number in slots else None
+            if not blob:
+                raise ValueError(f"缺少或损坏的 {label} 签名数据")
+            if number in (5, 7):
+                hashes[number] = blob
+        _check_der_identity(hashes[7][8:], image)
+
+        for slot, span in slots.items():
+            if slot != 0 and not 0x1000 <= slot < 0x1005:
+                continue
+            # Read just the fixed header and special hashes. A UE code page table can be very large.
+            pos, bound = span
+            stream.seek(pos)
+            header = stream.read(44)
+            if len(header) != 44 or bound < 44:
+                raise ValueError("CodeDirectory 头部不完整")
+            magic, length, version, flags, offset, ident, special, pages, _, width, kind = struct.unpack_from(">9I2B", header)
+            if magic != 0xFADE0C02 or flags & 0x2:
+                raise ValueError("拒绝无效或 ad-hoc 签名的 CodeDirectory")
+            algorithm = {1: ("sha1", 20), 2: ("sha256", 32), 3: ("sha256", 20), 4: ("sha384", 48)}.get(kind)
+            if algorithm is None or width != algorithm[1]:
+                raise ValueError("不支持的 CodeDirectory 摘要格式")
+            if special < 7 or offset - special * width < 44 or offset + pages * width > length or length > bound:
+                raise ValueError("CodeDirectory 摘要表越界或缺少必要槽位")
+            # Each alternate directory must identify the same app and development team.
+            names_end = offset - special * width
+            if version < 0x20200 or names_end < 52:
+                raise ValueError("CodeDirectory 缺少开发团队字段")
+            stream.seek(pos + 48)
+            team = int.from_bytes(stream.read(4), "big")
+            for start, expected in (
+                (ident, image["application_identifier"].partition(".")[2]),
+                (team, image["team_identifier"]),
+            ):
+                encoded = expected.encode() + b"\0"
+                if start < 52 or start + len(encoded) > names_end:
+                    raise ValueError("CodeDirectory 应用或团队标识越界")
+                stream.seek(pos + start)
+                if stream.read(len(encoded)) != encoded:
+                    raise ValueError("CodeDirectory 应用或团队标识与签名权限不一致")
+            for index, data in hashes.items():
+                stream.seek(pos + offset - index * width)
+                digest = hashlib.new(algorithm[0], data, usedforsecurity=False).digest()[:width]
+                if stream.read(width) != digest:
+                    raise ValueError(f"CodeDirectory 签名槽位 -{index} 与当前包不匹配")
+
+
+def _entitlements_flag(stream: IO[bytes], offset: int, size: int) -> bool | None:
+    claims = _signing_claims(stream, offset, size)
+    return claims.get("get-task-allow") is True if claims is not None else None
 
 
 def _parse_slice(stream: IO[bytes], offset: int, size: int, signatures: bool) -> dict[str, Any] | None:
@@ -150,7 +301,16 @@ def _parse_slice(stream: IO[bytes], offset: int, size: int, signatures: bool) ->
                 raise ValueError("Invalid Mach-O code signature range")
             info["has_code_signature"] = True
             if signatures:
-                info["get_task_allow"] = _entitlements_flag(stream, offset + start, length)
+                if "code_signature_range" in info:
+                    raise ValueError("Duplicate Mach-O code signature command")
+                info["code_signature_range"] = (offset + start, length)
+                claims = _signing_claims(stream, offset + start, length)
+                if claims is not None:
+                    info["get_task_allow"] = claims.get("get-task-allow") is True
+                    info["application_identifier"] = claims.get("application-identifier")
+                    info["team_identifier"] = claims.get("com.apple.developer.team-identifier")
+                    if "keychain-access-groups" in claims:
+                        info["keychain_access_groups"] = claims["keychain-access-groups"]
         pos = end
     return info
 

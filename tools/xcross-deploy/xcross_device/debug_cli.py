@@ -110,7 +110,7 @@ async def _debug(action: str, c: dict[str, Any], quiet: bool) -> dict[str, Any]:
         app = None if action == "check" else await _app(c, udid)
         result = await live_session(
             target, udid, app, [breakpoint] if breakpoint else [], interactive=action == "attach",
-            launch_args=c.get("launch_args"), **options,
+            launch_args=c.get("launch_args"), foreground=c.get("foreground", False), **options,
         )
     if result["returncode"] or (action != "attach" and not result.get("report")):
         raise XCrossDeviceError(
@@ -165,6 +165,18 @@ async def dispatch(args: argparse.Namespace, c: dict[str, Any]) -> dict[str, Any
         # Interactive handoff only. Never inspect credentials, claim installation or press Retry.
         subprocess.Popen([str(exe), str(ipa)], cwd=exe.parent)
         return {"state": "waiting_for_user", "ipa": str(ipa), "next": "在 Sideloadly 完成签装后运行 status。"}
+    if action == "code-update":
+        from .code_update import update_code
+
+        baseline = _required(c, "baseline_app")
+        signed = _required(c, "signed_app")
+        bundle = _required(c, "installed_bundle_id")
+        local = validate_symbols(_required(c, "binary"), _required(c, "dsym"))
+        udid = c.get("udid") if args.dry_run else await select_usb(c.get("udid"))
+        return await update_code(
+            baseline, signed, bundle, udid, dry_run=args.dry_run, expected_uuid=local["uuid"],
+            renew_profile=args.renew_profile,
+        )
     if action == "install":
         ipa = _input_ipa(args, c)
         udid = await select_usb(c.get("udid"))

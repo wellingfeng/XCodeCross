@@ -43,6 +43,7 @@ idevice = { version = "0.1.69", default-features = false, features = [
     "screenshotr",
     "crashreportcopymobile",
     "debug_proxy",
+    "heartbeat",
 ] }
 
 [profile.release]

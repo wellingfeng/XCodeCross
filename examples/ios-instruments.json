@@ -1,0 +1,12 @@
+{
+  "installed_bundle_id": "org.example.app.debug",
+  "executable": "Example",
+  "build_number": "42",
+  "binary": "../out/debug/Example",
+  "dsym": "../out/input/Example.dSYM",
+  "frameworks": "../out/debug/Frameworks",
+  "source_map": {
+    "/build/project": "F:/Work/Project",
+    "/build/engine": "D:/Work/Engine"
+  }
+}

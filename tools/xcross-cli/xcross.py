@@ -11,6 +11,7 @@ cross-compilation capabilities, designed for AI agents and automation:
   - xcross sign        : Standalone inside-out sign, IPA resign, verify, inspect, Apple Notary staple
   - xcross install     : Deploy & verify on USB iOS device, Mac iOS Simulator lanes, Mac .dmg/.app, TigerVNC snap
   - xcross debug       : Build, stage, validate and debug an iOS app from Windows
+  - xcross instruments : Record iPhone metrics and symbolicated call stacks on Windows
   - xcross device      : Expose the Python USB bridge without requiring the Rust device binary
   - xcross xcode       : Versioned Xcode Profile lifecycle (list/pull/extract-xip/verify/canary/use/rules)
 
@@ -1615,6 +1616,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="domain", required=True)
     sub.add_parser("device", help="Python USB bridge and developer device tools")
     sub.add_parser("debug", help="Windows iOS build, packaging, signing handoff and native LLDB")
+    sub.add_parser("instruments", help="Record iOS performance, inspect VM or collect Metal captures")
 
     # --- doctor ---
     p_doc = sub.add_parser("doctor", help="Check toolchain, active Xcode profile, SDKs, rcodesign, USB devices")
@@ -1878,9 +1880,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> int:
-    if len(sys.argv) >= 2 and sys.argv[1] in ("device", "debug"):
+    if len(sys.argv) >= 2 and sys.argv[1] in ("device", "debug", "instruments"):
         # Preserve the interactive terminal, the device CLI's --json envelope and exit codes.
-        args = sys.argv[1:] if sys.argv[1] == "debug" else sys.argv[2:]
+        args = sys.argv[2:] if sys.argv[1] == "device" else sys.argv[1:]
         return subprocess.call([*_deploy_cmd(), *args])
 
     # Special-case `xcross lipo ...` so lipo flags like `-info`, `-create`, `-thin`

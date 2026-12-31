@@ -87,6 +87,16 @@ $cfg = '.\examples\ios-native.json'
 
 完整环境准备、P12/`rcodesign` 签装与 7 天续签、资源同步与报错排查见 **[Windows 真机调试指南](docs/windows-ios-debug.md)**（离线回归测试：`python -m unittest discover -s tests`）。
 
+## Windows 录制 iPhone 性能
+
+已有开发版和对应符号时，复制[性能配置](examples/ios-instruments.json)为 `examples/app.local.json` 并填写已安装的完整 Bundle ID、构建号和本地路径。无需重装应用。运行中的 App 可以直接采样。
+
+```powershell
+.\bin\xcross.cmd instruments record --config .\examples\app.local.json --seconds 15 --schedule --gauges
+```
+
+用浏览器打开输出目录的 `report.html`，或在 Windows Performance Analyzer、Perfetto、Speedscope 中分析。没有符号时加 `--counters-only`。VM 快照、泄漏扫描、堆分配、逐帧 HUD 和 Metal 文件操作见[Windows 性能采集指南](docs/windows-ios-instruments.md)。
+
 ## 实测游戏明细
 
 | # | 工程（一游一图零重复） | 引擎 / 渲染管线 | Windows 交叉编译与打包链路 | 运行平台与实机验收 |

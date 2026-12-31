@@ -271,7 +271,9 @@ def _nested_code(archive: zipfile.ZipFile, prefix: str, changing_id: bool) -> tu
     return code, frameworks
 
 
-def _check_dependencies(archive: zipfile.ZipFile, image: dict[str, Any], code: set[str], prefix: str) -> None:
+def required_libraries(image: dict[str, Any], code: set[str], prefix: str = "") -> list[str]:
+    """Resolve strong app-local imports against an archive or a signed resource manifest."""
+    libraries = []
     # For the main executable, @loader_path and @executable_path both refer to the .app.
     markers = ("@executable_path", "@loader_path")
     roots = [p.partition("/")[2] for p in image["rpaths"] if p.partition("/")[0] in markers]
@@ -290,6 +292,12 @@ def _check_dependencies(archive: zipfile.ZipFile, image: dict[str, Any], code: s
             if marker == "@rpath" and re.fullmatch(r"libswift[^/]*\.dylib", path):
                 continue
             raise ValueError(f"Missing required embedded library: {dependency}")
+        libraries.append(resolved)
+    return libraries
+
+
+def _check_dependencies(archive: zipfile.ZipFile, image: dict[str, Any], code: set[str], prefix: str) -> None:
+    for resolved in required_libraries(image, code, prefix):
         if resolved.endswith(".dylib") or not resolved.startswith(prefix + "Frameworks/"):
             _archived_image(archive, resolved, MH_DYLIB)
 

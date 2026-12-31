@@ -74,9 +74,15 @@ class DebugCommands(unittest.TestCase):
         ):
             with self.subTest(data=data), self.assertRaises(ValueError):
                 self.opts(data, "plan")
-        for args in (("attach", "--json"), ("install", "--dry-run"), ("build", "--frameworks-only")):
+        for args in (("attach", "--json"), ("install", "--dry-run"), ("build", "--frameworks-only"),
+                     ("check", "--foreground"), ("offline", "--foreground")):
             with self.assertRaises(ValueError):
                 self.opts({}, *args)
+
+    def test_foreground_is_an_explicit_live_debug_option(self):
+        for action in ("smoke", "attach"):
+            self.assertFalse(self.opts({}, action).get("foreground", False))
+            self.assertTrue(self.opts({}, action, "--foreground")["foreground"])
 
     def test_literal_placeholders_in_all_argument_lists(self):
         words = ["{{root}}", "value={{ipa}}", "{{unknown}}", "--to={ipa}", '{"a":{"b":"{{project}}"}}']

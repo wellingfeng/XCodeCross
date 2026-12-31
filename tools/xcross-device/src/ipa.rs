@@ -52,6 +52,8 @@ pub struct IpaInspection {
     pub has_code_signature: bool,
     pub macho: Vec<MachoSliceInfo>,
     pub profile: Option<ProfileSummary>,
+    pub profile_get_task_allow: Option<bool>,
+    pub debuggable: bool,
     pub installable: bool,
     pub issues: Vec<String>,
     pub warnings: Vec<String>,
@@ -496,6 +498,9 @@ pub fn inspect_ipa_or_app(target: &Path, target_udid: Option<&str>) -> Result<Ip
         }
     };
 
+    let profile_get_task_allow = profile.as_ref().map(|p| p.get_task_allow);
+    let debuggable = has_code_signature && profile_get_task_allow.unwrap_or(false);
+
     Ok(IpaInspection {
         path: target.display().to_string(),
         app_name,
@@ -508,6 +513,8 @@ pub fn inspect_ipa_or_app(target: &Path, target_udid: Option<&str>) -> Result<Ip
         has_code_signature,
         macho: macho_slices,
         profile,
+        profile_get_task_allow,
+        debuggable,
         installable: issues.is_empty(),
         issues,
         warnings,

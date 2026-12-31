@@ -12,6 +12,7 @@ use idevice::services::dvt::device_info::DeviceInfoClient;
 use idevice::services::dvt::process_control::ProcessControlClient;
 use idevice::services::dvt::screenshot::ScreenshotClient;
 use idevice::services::dvt::sysmontap::{SysmontapClient, SysmontapConfig};
+use idevice::services::heartbeat::HeartbeatClient;
 use idevice::services::house_arrest::HouseArrestClient;
 use idevice::services::installation_proxy::InstallationProxyClient;
 use idevice::services::misagent::MisagentClient;
@@ -21,13 +22,52 @@ use idevice::{IdeviceService, RsdService};
 use plist::{Dictionary, Value as PlistValue};
 use regex::Regex;
 use serde_json::{Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
+
+fn app_record_from_plist(bid: &str, dict: &Dictionary) -> Value {
+    let name = dict
+        .get("CFBundleDisplayName")
+        .or_else(|| dict.get("CFBundleName"))
+        .and_then(|v| v.as_string())
+        .unwrap_or("");
+    let entitlements = dict.get("Entitlements").and_then(|v| v.as_dictionary());
+    let get_task_allow = entitlements
+        .and_then(|e| e.get("get-task-allow"))
+        .and_then(|v| v.as_boolean());
+    let application_identifier = entitlements
+        .and_then(|e| e.get("application-identifier"))
+        .and_then(|v| v.as_string());
+    let executable = dict
+        .get("CFBundleExecutable")
+        .and_then(|v| v.as_string());
+    let profile_validated = dict
+        .get("ProfileValidated")
+        .and_then(|v| v.as_boolean());
+    let is_placeholder = dict
+        .get("IsPlaceholder")
+        .and_then(|v| v.as_boolean());
+    json!({
+        "bundle_id": bid,
+        "name": name,
+        "version": dict.get("CFBundleShortVersionString").and_then(|v| v.as_string()),
+        "build": dict.get("CFBundleVersion").and_then(|v| v.as_string()),
+        "type": dict.get("ApplicationType").and_then(|v| v.as_string()),
+        "path": dict.get("Path").and_then(|v| v.as_string()),
+        "container": dict.get("Container").and_then(|v| v.as_string()),
+        "executable": executable,
+        "get_task_allow": get_task_allow,
+        "profile_validated": profile_validated,
+        "is_placeholder": is_placeholder,
+        "application_identifier": application_identifier,
+    })
+}
 
 pub async fn list_apps(
     udid: Option<&str>,
@@ -60,15 +100,7 @@ pub async fn list_apps(
         if !fl.is_empty() && !bid.to_lowercase().contains(&fl) && !name.to_lowercase().contains(&fl) {
             continue;
         }
-        out.push(json!({
-            "bundle_id": bid,
-            "name": name,
-            "version": dict.get("CFBundleShortVersionString").and_then(|v| v.as_string()),
-            "build": dict.get("CFBundleVersion").and_then(|v| v.as_string()),
-            "type": dict.get("ApplicationType").and_then(|v| v.as_string()),
-            "path": dict.get("Path").and_then(|v| v.as_string()),
-            "container": dict.get("Container").and_then(|v| v.as_string()),
-        }));
+        out.push(app_record_from_plist(&bid, dict));
     }
     Ok(Value::Array(out))
 }
@@ -284,68 +316,293 @@ pub async fn list_processes(udid: Option<&str>, filter_text: Option<&str>) -> Re
     Ok(Value::Array(out))
 }
 
-pub async fn kill_process(target: &str, udid: Option<&str>) -> Result<Value, AppError> {
+fn normalize_ios_device_path(path: &str) -> String {
+    let mut s = path.trim_end_matches('/').replace('\\', "/");
+    if let Some(rest) = s.strip_prefix("/private/var/") {
+        s = format!("/var/{rest}");
+    }
+    s
+}
+
+fn match_app_process<'a, T>(
+    procs: &'a [T],
+    app_path: Option<&str>,
+    executable: Option<&str>,
+    get_fields: impl Fn(&'a T) -> (u32, &'a str, bool, &'a str),
+) -> Result<Option<u32>, AppError> {
+    let norm_path = app_path.map(normalize_ios_device_path).filter(|p| !p.is_empty());
+    let exe_trimmed = executable.map(|e| e.trim()).filter(|e| !e.is_empty());
+
+    // Tier 1: exact <app_path>/<executable> match across all processes.
+    if let (Some(base), Some(exe)) = (&norm_path, exe_trimmed) {
+        let exact = format!("{base}/{exe}");
+        let matches: Vec<u32> = procs
+            .iter()
+            .filter_map(|p| {
+                let (pid, _, _, real) = get_fields(p);
+                let real_norm = normalize_ios_device_path(real);
+                if real_norm == exact { Some(pid) } else { None }
+            })
+            .collect();
+        if matches.len() == 1 {
+            return Ok(Some(matches[0]));
+        }
+        if matches.len() > 1 {
+            return Err(AppError::new(
+                exit_code::GENERAL_ERROR,
+                format!("检测到多个匹配的进程 PID ({matches:?})，无法唯一确定目标进程"),
+            ));
+        }
+    }
+
+    // Tier 2: inside <app_path>/ excluding .appex/ extensions or PlugIns.
+    if let Some(base) = &norm_path {
+        let prefix = format!("{base}/");
+        let matches: Vec<u32> = procs
+            .iter()
+            .filter_map(|p| {
+                let (pid, _, _, real) = get_fields(p);
+                let real_norm = normalize_ios_device_path(real);
+                let lower = real_norm.to_lowercase();
+                if real_norm.starts_with(&prefix)
+                    && !lower.contains(".appex/")
+                    && !lower.contains("/plugins/")
+                {
+                    Some(pid)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if matches.len() == 1 {
+            return Ok(Some(matches[0]));
+        }
+        if matches.len() > 1 {
+            return Err(AppError::new(
+                exit_code::GENERAL_ERROR,
+                format!("目标应用目录 {base} 下存在多个主进程候选 ({matches:?})"),
+            ));
+        }
+    }
+
+    // Tier 3: unique is_application process with exact executable name.
+    // Never fall back to executable-name matching for a process whose real_app_name is known
+    // and clearly belongs to a different bundle path than norm_path!
+    if let Some(exe) = exe_trimmed {
+        let matches: Vec<u32> = procs
+            .iter()
+            .filter_map(|p| {
+                let (pid, name, is_app, real) = get_fields(p);
+                let real_norm = normalize_ios_device_path(real);
+                let lower_real = real_norm.to_lowercase();
+                if let Some(base) = &norm_path {
+                    if !real_norm.is_empty() && !real_norm.starts_with(&format!("{base}/")) {
+                        return None;
+                    }
+                }
+                if is_app
+                    && name.eq_ignore_ascii_case(exe)
+                    && !lower_real.contains(".appex/")
+                {
+                    Some(pid)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if matches.len() == 1 {
+            return Ok(Some(matches[0]));
+        }
+        if matches.len() > 1 {
+            return Err(AppError::new(
+                exit_code::GENERAL_ERROR,
+                format!("存在多个同名应用进程 '{exe}' ({matches:?})，已拒绝模糊匹配"),
+            ));
+        }
+    }
+
+    Ok(None)
+}
+
+pub fn verify_pid_belongs_to_app<T, F>(
+    procs: &[T],
+    pid: u64,
+    app_path: Option<&str>,
+    app_exe: Option<&str>,
+    extract: F,
+) -> Result<bool, AppError>
+where
+    F: Fn(&T) -> (u32, &str, bool, &str),
+{
+    let Some(target_proc) = procs.iter().find(|p| extract(p).0 as u64 == pid) else {
+        return Ok(false);
+    };
+    let (_, name, _, real_path) = extract(target_proc);
+    let matched = match_app_process(procs, app_path, app_exe, &extract)?;
+    if matched == Some(pid as u32) {
+        Ok(true)
+    } else {
+        Err(AppError::new(
+            exit_code::GENERAL_ERROR,
+            format!(
+                "拒绝结束 PID {pid}：当前运行进程（name={name}, path={real_path}）与预期应用不符"
+            ),
+        ))
+    }
+}
+
+pub async fn kill_process(
+    target: &str,
+    expect_bundle_id: Option<&str>,
+    udid: Option<&str>,
+) -> Result<Value, AppError> {
     let mut transport = open_dvt_transport(udid).await?;
     let actual_udid = transport.udid().to_string();
     let mut dvt = transport.connect_dvt().await?;
+    let mut di = DeviceInfoClient::new(&mut dvt)
+        .await
+        .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
 
     let pid: u64 = if let Ok(p) = target.parse::<u64>() {
-        p
-    } else {
-        // Resolve bundle ID via installation_proxy -> executable name -> DeviceInfo running_processes
-        let apps_val = list_apps(Some(&actual_udid), false, Some(target)).await.ok();
-        let target_exe = apps_val
-            .as_ref()
-            .and_then(|v| v.as_array())
-            .and_then(|arr| {
-                arr.iter()
-                    .find(|a| a.get("bundle_id").and_then(|b| b.as_str()) == Some(target))
-            })
-            .and_then(|a| a.get("path").and_then(|p| p.as_str()))
-            .map(|s| s.to_string());
-
-        let mut di = DeviceInfoClient::new(&mut dvt)
-            .await
-            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
         let procs = di
             .running_processes()
             .await
             .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
-        let found = procs.into_iter().find(|p| {
-            if let Some(path) = &target_exe {
-                if p.real_app_name.starts_with(path) || p.real_app_name.contains(path) {
-                    return true;
-                }
-            }
-            p.name.eq_ignore_ascii_case(target)
-                || p.real_app_name.to_lowercase().contains(&target.to_lowercase())
-        });
+        let exists = procs.iter().any(|proc| proc.pid as u64 == p);
+        if !exists {
+            return Ok(json!({
+                "udid": actual_udid,
+                "target": target,
+                "pid": p,
+                "was_running": false,
+                "signal_sent": false,
+                "killed": false,
+                "verified_exited": true,
+                "note": "进程未在运行"
+            }));
+        }
+        if let Some(bid) = expect_bundle_id.map(str::trim).filter(|s| !s.is_empty()) {
+            let apps_val = list_apps(Some(&actual_udid), false, Some(bid)).await?;
+            let app_obj = apps_val
+                .as_array()
+                .and_then(|arr| {
+                    arr.iter()
+                        .find(|a| a.get("bundle_id").and_then(|b| b.as_str()) == Some(bid))
+                })
+                .ok_or_else(|| {
+                    AppError::new(
+                        exit_code::GENERAL_ERROR,
+                        format!("拒绝结束 PID {p}：设备上未找到预期应用 {bid}"),
+                    )
+                })?;
+            let app_path = app_obj.get("path").and_then(|v| v.as_str());
+            let app_exe = app_obj.get("executable").and_then(|v| v.as_str());
+            verify_pid_belongs_to_app(&procs, p, app_path, app_exe, |proc| {
+                (
+                    proc.pid,
+                    proc.name.as_str(),
+                    proc.is_application,
+                    proc.real_app_name.as_str(),
+                )
+            })?;
+        }
+        p
+    } else {
+        // Resolve bundle ID via installation_proxy -> exact app path & executable.
+        let apps_val = list_apps(Some(&actual_udid), false, Some(target)).await?;
+        let app_obj = apps_val
+            .as_array()
+            .and_then(|arr| {
+                arr.iter()
+                    .find(|a| a.get("bundle_id").and_then(|b| b.as_str()) == Some(target))
+            })
+            .ok_or_else(|| {
+                AppError::new(
+                    exit_code::GENERAL_ERROR,
+                    format!("设备上未找到已安装应用 {target}"),
+                )
+            })?;
+        let app_path = app_obj.get("path").and_then(|p| p.as_str());
+        let app_exe = app_obj.get("executable").and_then(|e| e.as_str());
+
+        let procs = di
+            .running_processes()
+            .await
+            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+        let found = match_app_process(&procs, app_path, app_exe, |p| {
+            (p.pid, p.name.as_str(), p.is_application, p.real_app_name.as_str())
+        })?;
         match found {
-            Some(p) => p.pid as u64,
+            Some(p) => p as u64,
             None => {
                 return Ok(json!({
                     "udid": actual_udid,
                     "target": target,
                     "pid": 0,
+                    "was_running": false,
+                    "signal_sent": false,
                     "killed": false,
+                    "verified_exited": true,
                     "note": "进程未在运行"
                 }));
             }
         }
     };
 
-    let mut pc = ProcessControlClient::new(&mut dvt)
+    drop(di);
+    // idevice::ProcessControlClient::kill_app sends AuxValue::U32 with expect_reply=false,
+    // which iOS 17+/26 DVT processcontrol silently ignores. Send the real archived NSNumber
+    // arguments for `killPid:` and (if still alive) `sendSignal:toPid:` (SIGKILL=9).
+    let mut pc_chan = dvt
+        .make_channel("com.apple.instruments.server.services.processcontrol")
         .await
         .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
-    pc.kill_app(pid)
-        .await
-        .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+    let archived_pid = idevice::dvt::message::AuxValue::archived_value(plist::Value::Integer(pid.into()));
+    let _ = pc_chan
+        .call_method(Some("killPid:"), Some(vec![archived_pid.clone()]), true)
+        .await;
+    let _ = tokio::time::timeout(Duration::from_millis(800), pc_chan.read_message()).await;
+    // Also send SIGKILL (9) via sendSignal:toPid: for suspended-for-debugger processes.
+    let archived_sigkill = idevice::dvt::message::AuxValue::archived_value(plist::Value::Integer(9u64.into()));
+    let _ = pc_chan
+        .call_method(
+            Some("sendSignal:toPid:"),
+            Some(vec![archived_sigkill, archived_pid]),
+            true,
+        )
+        .await;
+    let _ = tokio::time::timeout(Duration::from_millis(800), pc_chan.read_message()).await;
+    drop(pc_chan);
+
+    // Re-query running_processes up to 3s to confirm the process actually exited.
+    let mut verified_exited = false;
+    if let Ok(mut di_check) = DeviceInfoClient::new(&mut dvt).await {
+        for _ in 0..15 {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            if let Ok(procs) = di_check.running_processes().await {
+                if !procs.iter().any(|p| p.pid as u64 == pid) {
+                    verified_exited = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    if !verified_exited {
+        return Err(AppError::new(
+            exit_code::GENERAL_ERROR,
+            format!("已向进程 PID={pid} 发送结束信号，但等待 3 秒后仍未能确认退出"),
+        ));
+    }
 
     Ok(json!({
         "udid": actual_udid,
         "target": target,
         "pid": pid,
-        "killed": true
+        "was_running": true,
+        "signal_sent": true,
+        "killed": true,
+        "verified_exited": true
     }))
 }
 
@@ -538,9 +795,12 @@ pub async fn collect_syslog(
         None
     };
 
+    const SAMPLE_TAIL_CAP: usize = 200;
     let start = Instant::now();
-    let mut records = Vec::new();
+    let mut sample_tail: VecDeque<Value> = VecDeque::with_capacity(SAMPLE_TAIL_CAP);
+    let mut total_count: usize = 0;
     let mut matched_until = false;
+    let mut stream_error: Option<String> = None;
 
     loop {
         if duration_sec > 0.0 && start.elapsed().as_secs_f64() >= duration_sec {
@@ -553,7 +813,16 @@ pub async fn collect_syslog(
         };
         let entry = match tokio::time::timeout(step_timeout, rx.next()).await {
             Ok(Ok(e)) => e,
-            Ok(Err(_)) | Err(_) => break,
+            Ok(Err(e)) => {
+                stream_error = Some(e.to_string());
+                break;
+            }
+            Err(_) => {
+                if duration_sec > 0.0 {
+                    break;
+                }
+                continue;
+            }
         };
 
         let proc_name = Path::new(&entry.filename)
@@ -612,30 +881,42 @@ pub async fn collect_syslog(
         }
         if echo {
             println!("[{}({})] [{:?}] {}", proc_name, entry.pid, entry.level, entry.message);
+            let _ = std::io::stdout().flush();
         }
 
         let hit_until = until_re
             .as_ref()
             .map(|re| re.is_match(&entry.message))
             .unwrap_or(false);
-        records.push(rec);
+        total_count += 1;
+        if sample_tail.len() >= SAMPLE_TAIL_CAP {
+            sample_tail.pop_front();
+        }
+        sample_tail.push_back(rec);
         if hit_until {
             matched_until = true;
             break;
         }
-        if records.len() >= max_lines {
+        if max_lines > 0 && total_count >= max_lines {
             break;
         }
     }
 
-    let tail_start = records.len().saturating_sub(20);
+    if let Some(err_msg) = stream_error {
+        return Err(AppError::new(
+            exit_code::GENERAL_ERROR,
+            format!("iOS syslog 流异常中断: {err_msg}"),
+        ));
+    }
+
+    let tail_slice: Vec<Value> = sample_tail.into_iter().rev().take(20).collect::<Vec<_>>().into_iter().rev().collect();
     Ok(json!({
         "udid": dev.udid,
-        "count": records.len(),
+        "count": total_count,
         "elapsed_sec": (start.elapsed().as_secs_f64() * 100.0).round() / 100.0,
         "matched_until": matched_until,
         "out_path": out_path.map(|p| p.display().to_string()),
-        "sample_tail": &records[tail_start..],
+        "sample_tail": tail_slice,
     }))
 }
 
@@ -1141,14 +1422,25 @@ fn build_lldb_cmds(
     cmds
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run_debug_proxy(
     udid: Option<&str>,
     host: &str,
     port: u16,
     bundle_id: Option<&str>,
     local_binary: Option<&Path>,
+    launch_suspended: bool,
+    attach_running: bool,
+    disable_memory_limit: bool,
+    no_kill_existing: bool,
     as_json: bool,
 ) -> Result<Value, AppError> {
+    if launch_suspended && attach_running {
+        return Err(AppError::new(
+            exit_code::GENERAL_ERROR,
+            "--launch-suspended 与 --attach-running 不能同时指定",
+        ));
+    }
     let dev = resolve_device(udid).await?;
     if major_ios_version(&dev.product_version) < 17 {
         return Err(AppError::new(
@@ -1157,21 +1449,149 @@ pub async fn run_debug_proxy(
         ));
     }
 
-    let remote_app_path = if let Some(bid) = bundle_id {
-        list_apps(Some(&dev.udid), false, Some(bid))
-            .await
-            .ok()
-            .and_then(|v| v.as_array().cloned())
+    let mut remote_app_path: Option<String> = None;
+    let mut app_executable: Option<String> = None;
+    let mut app_get_task_allow: Option<bool> = None;
+    if let Some(bid) = bundle_id {
+        let apps = list_apps(Some(&dev.udid), false, Some(bid)).await?;
+        let matched = apps
+            .as_array()
             .and_then(|arr| {
-                arr.into_iter()
+                arr.iter()
                     .find(|a| a.get("bundle_id").and_then(|b| b.as_str()) == Some(bid))
-            })
-            .and_then(|a| a.get("path").and_then(|p| p.as_str()).map(|s| s.to_string()))
-    } else {
-        None
+            });
+        if let Some(app) = matched {
+            remote_app_path = app.get("path").and_then(|p| p.as_str()).map(|s| s.to_string());
+            app_executable = app.get("executable").and_then(|e| e.as_str()).map(|s| s.to_string());
+            app_get_task_allow = app.get("get_task_allow").and_then(|v| v.as_bool());
+        } else if launch_suspended || attach_running {
+            return Err(AppError::new(
+                exit_code::GENERAL_ERROR,
+                format!("设备上未找到已安装应用 {bid}"),
+            ));
+        }
+        if (launch_suspended || attach_running) && app_get_task_allow == Some(false) {
+            return Err(AppError::new(
+                exit_code::SIGNING_ERROR,
+                format!("应用 {bid} 签名未开启 get-task-allow，禁止启动挂起调试会话"),
+            ));
+        }
+    } else if launch_suspended || attach_running {
+        return Err(AppError::new(
+            exit_code::GENERAL_ERROR,
+            "使用 --launch-suspended 或 --attach-running 时必须指定 --bundle-id",
+        ));
+    }
+
+    let remote_executable = match (&remote_app_path, &app_executable) {
+        (Some(p), Some(e)) if !p.is_empty() && !e.is_empty() => {
+            Some(format!("{}/{}", p.trim_end_matches('/'), e))
+        }
+        _ => None,
     };
 
+    // Single RSD session: verify debugproxy service is genuinely reachable BEFORE touching the app.
     let mut rsd = open_rsd_session(&dev).await?;
+    let dbg_client = DebugProxyClient::connect_rsd(&mut rsd.adapter, &mut rsd.handshake)
+        .await
+        .map_err(|e| {
+            AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR)
+                .with_hint("设备 debugproxy 服务不可用，请确认已解锁设备并已挂载 Developer Disk Image (prepare)。")
+        })?;
+    let remote_stream = dbg_client.into_inner();
+
+    // Keep iOS service connections & the underlying CoreDeviceProxy/usbmuxd tunnel alive
+    // while paused at breakpoints (iOS closes idle service connections without a heartbeat client).
+    let heartbeat_client = match tokio::time::timeout(
+        Duration::from_secs(3),
+        HeartbeatClient::connect_rsd(&mut rsd.adapter, &mut rsd.handshake),
+    )
+    .await
+    {
+        Ok(Ok(hb)) => Some(hb),
+        _ => match tokio::time::timeout(Duration::from_secs(3), HeartbeatClient::connect(&dev.provider)).await {
+            Ok(Ok(hb)) => Some(hb),
+            _ => None,
+        },
+    };
+    let heartbeat_task = heartbeat_client.map(|mut hb| {
+        tokio::spawn(async move {
+            let mut interval = 15u64;
+            loop {
+                match hb.get_marco(interval.saturating_add(15)).await {
+                    Ok(next) => {
+                        interval = next.clamp(5, 60);
+                        if hb.send_polo().await.is_err() {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+        })
+    });
+
+    let mut target_pid: Option<u32> = None;
+    let mut memory_limit_disabled = false;
+
+    if launch_suspended {
+        let bid = bundle_id.unwrap();
+        let mut dvt = rsd.connect_dvt().await?;
+        let mut pc = ProcessControlClient::new(&mut dvt)
+            .await
+            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+        let pid = pc
+            .launch_app(
+                bid.to_string(),
+                None,
+                None,
+                true,
+                !no_kill_existing,
+            )
+            .await
+            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+        target_pid = Some(pid as u32);
+        if as_json {
+            let launched_evt = json!({
+                "status": "launched",
+                "udid": dev.udid,
+                "bundle_id": bid,
+                "pid": pid,
+                "wait_for_debugger": true,
+            });
+            println!("{launched_evt}");
+            let _ = std::io::stdout().flush();
+        }
+        if disable_memory_limit && pc.disable_memory_limit(pid).await.is_ok() {
+            memory_limit_disabled = true;
+        }
+    } else if attach_running {
+        let bid = bundle_id.unwrap();
+        let mut dvt = rsd.connect_dvt().await?;
+        let mut di = DeviceInfoClient::new(&mut dvt)
+            .await
+            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+        let procs = di
+            .running_processes()
+            .await
+            .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
+        let found = match_app_process(
+            &procs,
+            remote_app_path.as_deref(),
+            app_executable.as_deref(),
+            |p| (p.pid, p.name.as_str(), p.is_application, p.real_app_name.as_str()),
+        )?;
+        match found {
+            Some(pid) => target_pid = Some(pid),
+            None => {
+                return Err(AppError::new(
+                    exit_code::GENERAL_ERROR,
+                    format!("未在 iOS 设备上找到运行中的 {bid} 进程；请先启动应用或使用「启动并调试应用」。"),
+                ));
+            }
+        }
+    }
+
     let listener = TcpListener::bind(format!("{host}:{port}"))
         .await
         .map_err(|e| AppError::new(exit_code::GENERAL_ERROR, format!("绑定本地端口失败: {e}")))?;
@@ -1193,13 +1613,22 @@ pub async fn run_debug_proxy(
         "listen": format!("{host}:{bound_port}"),
         "lldb_exe": find_llvm_tool("lldb.exe").map(|p| p.display().to_string()),
         "lldb_dap_exe": find_llvm_tool("lldb-dap.exe").map(|p| p.display().to_string()),
+        "bundle_id": bundle_id,
+        "pid": target_pid,
         "remote_app_path": remote_app_path,
+        "remote_executable": remote_executable,
+        "executable": app_executable,
+        "build_version": dev.build_version,
+        "product_version": dev.product_version,
+        "device_service_ready": true,
+        "memory_limit_disabled": memory_limit_disabled,
         "lldb_commands": cmds,
         "status": "listening",
     });
 
     if as_json {
         println!("{info}");
+        let _ = std::io::stdout().flush();
     } else {
         println!("[debug-proxy] Listening on {host}:{bound_port} -> debugproxy ({})", dev.udid);
         for c in &cmds {
@@ -1208,17 +1637,88 @@ pub async fn run_debug_proxy(
         println!("[debug-proxy] Waiting for LLDB client (Ctrl+C to stop)...");
     }
 
-    let (mut tcp_stream, _peer) = listener
+    let (tcp_stream, _peer) = listener
         .accept()
         .await
         .map_err(|e| AppError::new(exit_code::GENERAL_ERROR, format!("accept 失败: {e}")))?;
-    let dbg_client = DebugProxyClient::connect_rsd(&mut rsd.adapter, &mut rsd.handshake)
-        .await
-        .map_err(|e| AppError::from_idevice(e, exit_code::DDI_OR_TUNNEL_ERROR))?;
-    let mut remote_stream = dbg_client.into_inner();
-    let _ = tokio::io::copy_bidirectional(&mut tcp_stream, &mut remote_stream).await;
+    let _ = tcp_stream.set_nodelay(true);
+    let forward_result = forward_debug_proxy(tcp_stream, remote_stream).await;
+    if let Some(task) = heartbeat_task {
+        task.abort();
+    }
+    forward_result?;
 
     Ok(info)
+}
+
+async fn forward_debug_proxy<L, R>(local: L, remote: R) -> Result<(), AppError>
+where
+    L: AsyncRead + AsyncWrite + Unpin,
+    R: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut local_read, mut local_write) = tokio::io::split(local);
+    let (mut remote_read, mut remote_write) = tokio::io::split(remote);
+
+    let lldb_to_ios = async {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            let n = local_read.read(&mut buf).await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [lldb->ios 读取失败]: {e}"),
+                )
+            })?;
+            if n == 0 {
+                let _ = remote_write.shutdown().await;
+                return Ok::<(), AppError>(());
+            }
+            remote_write.write_all(&buf[..n]).await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [lldb->ios 写入 iOS 隧道失败]: {e}"),
+                )
+            })?;
+            remote_write.flush().await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [lldb->ios 刷新 iOS 隧道失败]: {e}"),
+                )
+            })?;
+        }
+    };
+
+    let ios_to_lldb = async {
+        let mut buf = [0u8; 16 * 1024];
+        loop {
+            let n = remote_read.read(&mut buf).await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [ios->lldb 读取 iOS 隧道失败]: {e}"),
+                )
+            })?;
+            if n == 0 {
+                let _ = local_write.shutdown().await;
+                return Ok::<(), AppError>(());
+            }
+            local_write.write_all(&buf[..n]).await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [ios->lldb 写入 LLDB 失败]: {e}"),
+                )
+            })?;
+            local_write.flush().await.map_err(|e| {
+                AppError::new(
+                    exit_code::DDI_OR_TUNNEL_ERROR,
+                    format!("debug-proxy 转发中断 [ios->lldb 刷新 LLDB 失败]: {e}"),
+                )
+            })?;
+        }
+    };
+
+    tokio::select! {
+        res = lldb_to_ios => res,
+        res = ios_to_lldb => res,
+    }
 }
 
 pub async fn run_lldb_batch(
@@ -1428,7 +1928,7 @@ pub async fn run_redeploy_bundle(
     );
 
     // 2. Kill existing
-    let kill_res = kill_process(&bundle_id, Some(&actual_udid)).await.ok();
+    let kill_res = kill_process(&bundle_id, None, Some(&actual_udid)).await.ok();
 
     // 3. Install
     let install_res = if let (Some(ipa), false) = (ipa_path, skip_install) {
@@ -1758,5 +2258,196 @@ mod install_tests {
             }
             assert_eq!(peer.read(&mut [0; 1]).await.unwrap(), 0);
         }
+    }
+
+    #[test]
+    fn app_record_preserves_three_state_debug_fields() {
+        let mut ents_true = Dictionary::new();
+        ents_true.insert("get-task-allow".into(), PlistValue::Boolean(true));
+        ents_true.insert("application-identifier".into(), "TEAM.dev.example.debug".into());
+        let mut debug_dict = Dictionary::new();
+        debug_dict.insert("CFBundleDisplayName".into(), "鸣潮".into());
+        debug_dict.insert("CFBundleExecutable".into(), "Client".into());
+        debug_dict.insert("CFBundleVersion".into(), "188690036".into());
+        debug_dict.insert("Path".into(), "/var/containers/Bundle/Application/AAA/Client.app".into());
+        debug_dict.insert("ProfileValidated".into(), PlistValue::Boolean(true));
+        debug_dict.insert("IsPlaceholder".into(), PlistValue::Boolean(false));
+        debug_dict.insert("Entitlements".into(), PlistValue::Dictionary(ents_true));
+        let rec = app_record_from_plist("dev.example.debug", &debug_dict);
+        assert_eq!(rec["executable"], "Client");
+        assert_eq!(rec["get_task_allow"], true);
+        assert_eq!(rec["profile_validated"], true);
+        assert_eq!(rec["is_placeholder"], false);
+        assert_eq!(rec["application_identifier"], "TEAM.dev.example.debug");
+
+        let mut ents_false = Dictionary::new();
+        ents_false.insert("get-task-allow".into(), PlistValue::Boolean(false));
+        let mut release_dict = Dictionary::new();
+        release_dict.insert("Entitlements".into(), PlistValue::Dictionary(ents_false));
+        let rec_false = app_record_from_plist("com.example.rel", &release_dict);
+        assert_eq!(rec_false["get_task_allow"], false);
+
+        let minimal_dict = Dictionary::new();
+        let rec_null = app_record_from_plist("com.example.unknown", &minimal_dict);
+        assert!(rec_null["get_task_allow"].is_null());
+        assert!(rec_null["executable"].is_null());
+        assert!(rec_null["profile_validated"].is_null());
+        assert!(rec_null["is_placeholder"].is_null());
+    }
+
+    #[test]
+    fn match_app_process_disambiguates_multiple_clients_and_excludes_extensions() {
+        let procs = vec![
+            (101u32, "Client", true, "/var/containers/Bundle/Application/OTHER/Client.app/Client"),
+            (102u32, "ClientExtension", true, "/var/containers/Bundle/Application/TARGET/Client.app/PlugIns/Widget.appex/ClientExtension"),
+            (103u32, "Client", true, "/var/containers/Bundle/Application/TARGET/Client.app/Client"),
+        ];
+        let matched = match_app_process(
+            &procs,
+            Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+            Some("Client"),
+            |p| *p,
+        )
+        .unwrap();
+        assert_eq!(matched, Some(103));
+
+        // Without path, two Client apps must be rejected as ambiguous instead of picking the first.
+        let ambiguous = match_app_process(&procs, None, Some("Client"), |p| *p);
+        assert!(ambiguous.is_err());
+
+        // Extension alone must not match main app bundle prefix.
+        let ext_only = vec![procs[1]];
+        let none = match_app_process(
+            &ext_only,
+            Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+            Some("Client"),
+            |p| *p,
+        )
+        .unwrap();
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn verify_pid_belongs_to_app_rejects_pid_reuse_by_other_app() {
+        let procs = vec![
+            (500u32, "Client", true, "/var/containers/Bundle/Application/TARGET/Client.app/Client"),
+            (501u32, "OtherApp", true, "/var/containers/Bundle/Application/OTHER/Other.app/OtherApp"),
+        ];
+        // Matching PID passes.
+        assert_eq!(
+            verify_pid_belongs_to_app(
+                &procs,
+                500,
+                Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+                Some("Client"),
+                |p| *p,
+            )
+            .unwrap(),
+            true
+        );
+        // Missing PID returns Ok(false) (already exited).
+        assert_eq!(
+            verify_pid_belongs_to_app(
+                &procs,
+                999,
+                Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+                Some("Client"),
+                |p| *p,
+            )
+            .unwrap(),
+            false
+        );
+        // Reused PID belonging to a different app is rejected.
+        assert!(verify_pid_belongs_to_app(
+            &procs,
+            501,
+            Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+            Some("Client"),
+            |p| *p,
+        )
+        .is_err());
+
+        // Same executable name ('Client') at a DIFFERENT bundle path MUST be rejected (never fall back to exe-only).
+        let same_name_other_bundle = vec![
+            (600u32, "Client", true, "/var/containers/Bundle/Application/OTHER_BUNDLE/Client.app/Client"),
+        ];
+        assert!(verify_pid_belongs_to_app(
+            &same_name_other_bundle,
+            600,
+            Some("/private/var/containers/Bundle/Application/TARGET/Client.app"),
+            Some("Client"),
+            |p| *p,
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn forward_debug_proxy_relays_both_directions_and_closes_cleanly_on_eof() {
+        let (mut lldb_peer, local_stream) = tokio::io::duplex(4096);
+        let (remote_stream, mut ios_peer) = tokio::io::duplex(4096);
+
+        let proxy = tokio::spawn(forward_debug_proxy(local_stream, remote_stream));
+
+        lldb_peer.write_all(b"$z0,1000,4#00").await.unwrap();
+        let mut got_ios = [0u8; 13];
+        ios_peer.read_exact(&mut got_ios).await.unwrap();
+        assert_eq!(&got_ios, b"$z0,1000,4#00");
+
+        ios_peer.write_all(b"$OK#9a").await.unwrap();
+        let mut got_lldb = [0u8; 6];
+        lldb_peer.read_exact(&mut got_lldb).await.unwrap();
+        assert_eq!(&got_lldb, b"$OK#9a");
+
+        drop(lldb_peer);
+        let res = proxy.await.unwrap();
+        assert!(res.is_ok(), "clean EOF from LLDB should close cleanly: {res:?}");
+    }
+
+    #[tokio::test]
+    async fn forward_debug_proxy_tags_direction_on_io_error() {
+        struct FailingRemote;
+        impl AsyncRead for FailingRemote {
+            fn poll_read(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Pending
+            }
+        }
+        impl AsyncWrite for FailingRemote {
+            fn poll_write(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+                _buf: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                std::task::Poll::Ready(Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionReset,
+                    "simulated tunnel reset",
+                )))
+            }
+            fn poll_flush(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _cx: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+
+        let (mut lldb_peer, local_stream) = tokio::io::duplex(1024);
+        let proxy = tokio::spawn(forward_debug_proxy(local_stream, FailingRemote));
+        lldb_peer.write_all(b"$z0,1000,4#00").await.unwrap();
+        let err = proxy.await.unwrap().unwrap_err();
+        assert!(
+            err.message.contains("lldb->ios 写入 iOS 隧道失败"),
+            "unexpected error message: {}",
+            err.message
+        );
     }
 }
