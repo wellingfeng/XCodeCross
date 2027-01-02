@@ -29,7 +29,7 @@ XCodeCross IDE 是随仓库提供的 Windows 桌面 IDE（前端 `tools/xcross-i
 
 ![XCodeCross IDE 工作区：工程导航、Metal 代码编辑与 clangd 悬停、真机目标与 Inspector](docs/images/ide-workspace.png)
 
-上图是 IDE 直接打开 Apple Deferred Lighting 工程的真实运行界面：左侧 Project Navigator 按工程分组列出源码与资源；中间 Monaco 打开 Metal 渲染代码并触发 `clangd` 悬停类型提示（卡片显示 `field _GBufferPipelineState`、`Type: __strong id` 等真实语义信息），编辑器带语义级高亮；顶部 Scheme 为 `iOS - DeferredLighting`、Run Destination 为 USB 连接的 iPad 真机，底部状态栏显示 `clangd: 就绪`，右侧为当前选中项 Inspector。
+上图是 IDE 直接打开 Apple Deferred Lighting 工程的真实运行界面：左侧 Project Navigator 按工程分组列出源码与资源；中间 Monaco 打开 Metal 渲染代码并触发 `clangd` 悬停类型提示（卡片显示 `field _GBufferPipelineState`、`Type: __strong id` 等真实语义信息），编辑器带语义级高亮；顶部 Scheme 为 `iOS - DeferredLighting`、Run Destination 为 USB 连接的 iPad 真机，底部状态栏显示 `clangd: 就绪`，右侧为当前选中项 Inspector。（文中 IDE 截图里的真机名称与 UDID 均已脱敏。）
 
 ### 启动与文件关联
 
