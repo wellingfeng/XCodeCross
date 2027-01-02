@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import ntpath
 import os
 import shutil
 import subprocess
@@ -22,8 +23,8 @@ PATH_ENTRIES = (
 
 
 def _norm_entry(value: str) -> str:
-    expanded = os.path.expandvars(value.strip())
-    return os.path.normcase(os.path.normpath(expanded)).rstrip("\\/")
+    expanded = ntpath.expandvars(value.strip())
+    return ntpath.normcase(ntpath.normpath(expanded)).rstrip("\\/")
 
 
 def merge_path_entries(existing: str, additions: list[str]) -> str:

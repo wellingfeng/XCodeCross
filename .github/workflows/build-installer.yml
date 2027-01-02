@@ -52,17 +52,17 @@ env:
 jobs:
   preflight:
     name: Preflight (git tracked & unit tests)
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Check required sources are git-tracked
-        run: python3 installer/build_installer.py --preflight-only --strict-git-tracked
+        run: python installer/build_installer.py --preflight-only --strict-git-tracked
 
       - name: Run installer unit tests
-        run: python3 -m unittest discover -s tests -p 'test_installer.py' -v
+        run: python -m unittest discover -s tests -p 'test_installer.py' -v
 
   sdk-export:
     name: Export Apple SDK from Xcode (macOS)
