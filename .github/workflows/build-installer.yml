@@ -260,8 +260,11 @@ jobs:
           } else {
             $tag = "v$env:PKG_VERSION"
           }
+          $ErrorActionPreference = 'SilentlyContinue'
           gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
-          if ($LASTEXITCODE -ne 0) {
+          $viewRc = $LASTEXITCODE
+          $ErrorActionPreference = 'Stop'
+          if ($viewRc -ne 0) {
             $createArgs = @('release', 'create', $tag, '--repo', $env:GITHUB_REPOSITORY, '--title', "XCodeCross $tag", '--generate-notes')
             if ($env:GITHUB_REF_TYPE -ne 'tag') {
               $createArgs += @('--target', $env:GITHUB_SHA)
