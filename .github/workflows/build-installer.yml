@@ -1,0 +1,277 @@
+name: Build Windows Installer
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      include_sdk:
+        description: '打包 Apple SDK（在 macOS runner 从 Xcode 导出；公开仓库建议关闭）'
+        type: boolean
+        default: true
+      macos_runner:
+        description: '用于导出 Xcode SDK 的 macOS runner 标签'
+        type: string
+        default: 'macos-latest'
+      xcode_path:
+        description: 'macOS runner 上的 Xcode.app 路径'
+        type: string
+        default: '/Applications/Xcode.app'
+      llvm_version:
+        description: 'LLVM 版本（修改版本时需同步修改 llvm_sha256）'
+        type: string
+        default: '21.1.8'
+      llvm_sha256:
+        description: 'LLVM win64 安装包 SHA256'
+        type: string
+        default: '7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113'
+      publish_release:
+        description: '非 tag 手动触发时也发布 GitHub Release'
+        type: boolean
+        default: false
+      prerelease:
+        description: '手动发布时将 GitHub Release 标记为 Pre-release'
+        type: boolean
+        default: false
+      release_tag:
+        description: '手动发布 Release 使用的 tag（留空则用 v<version>）'
+        type: string
+        default: ''
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+
+jobs:
+  preflight:
+    name: Preflight (git tracked & unit tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check required sources are git-tracked
+        run: python3 installer/build_installer.py --preflight-only --strict-git-tracked
+
+      - name: Run installer unit tests
+        run: python3 -m unittest discover -s tests -p 'test_installer.py' -v
+
+  sdk-export:
+    name: Export Apple SDK from Xcode (macOS)
+    needs: preflight
+    if: ${{ !cancelled() && (github.event_name == 'push' || inputs.include_sdk) }}
+    runs-on: ${{ inputs.macos_runner || 'macos-latest' }}
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Export SDKs, compiler-rt and profile metadata
+        env:
+          XCODE_APP: ${{ inputs.xcode_path || '/Applications/Xcode.app' }}
+        run: |
+          set -euo pipefail
+          test -d "$XCODE_APP/Contents/Developer" || { echo "Xcode not found at $XCODE_APP"; exit 1; }
+          python3 installer/scripts/export_macos_sdks.py \
+            --xcode-path "$XCODE_APP" \
+            --out-dir "$RUNNER_TEMP/sdk-export" \
+            --jobs 3
+
+      - name: Upload SDK export artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodecross-sdk-export
+          path: ${{ runner.temp }}/sdk-export
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 3
+
+  build-windows:
+    name: Build & verify Windows NSIS installer
+    needs: [preflight, sdk-export]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.sdk-export.result == 'success' || needs.sdk-export.result == 'skipped') }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      LLVM_VERSION: ${{ inputs.llvm_version || '21.1.8' }}
+      LLVM_SHA256: ${{ inputs.llvm_sha256 || '7a5386c26497db1691f320121e5b113364dd0274b98e55f15f4dbc00c0450113' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.10
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+          cache: 'pip'
+          cache-dependency-path: installer/requirements-runtime.txt
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust build cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            tools/xcross-driver -> target
+            tools/xcross-device -> target
+            tools/xcross-ide/host -> target
+
+      - name: Ensure NSIS and 7-Zip are installed
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe") -and -not (Test-Path "C:\Program Files\NSIS\makensis.exe")) {
+            choco install nsis -y --no-progress
+          }
+          if (-not (Test-Path "C:\Program Files\7-Zip\7z.exe")) {
+            choco install 7zip -y --no-progress
+          }
+
+      - name: Download exported Apple SDK bundle
+        if: ${{ github.event_name == 'push' || inputs.include_sdk }}
+        uses: actions/download-artifact@v4
+        with:
+          name: xcodecross-sdk-export
+          path: build/sdk-export
+
+      - name: Compute package version
+        shell: powershell
+        env:
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME.StartsWith('v')) {
+            $ver = $env:GITHUB_REF_NAME.Substring(1)
+          } elseif ($env:RELEASE_TAG_INPUT) {
+            $ver = $env:RELEASE_TAG_INPUT.TrimStart('v')
+          } else {
+            $ver = "0.0.0-dev.$env:GITHUB_RUN_NUMBER"
+          }
+          "PKG_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Run installer unit tests (Windows)
+        shell: powershell
+        run: python -m unittest discover -s tests -p "test_installer.py" -v
+
+      - name: Build installer (with Apple SDK)
+        if: ${{ github.event_name == 'push' || inputs.include_sdk }}
+        shell: powershell
+        run: |
+          python installer/build_installer.py `
+            --version $env:PKG_VERSION `
+            --toolchain-mode download `
+            --llvm-version $env:LLVM_VERSION `
+            --llvm-sha256 $env:LLVM_SHA256 `
+            --python-base-exe python `
+            --include-sdk `
+            --sdk-export-dir build/sdk-export `
+            --out-dir dist/installer `
+            --work-dir build/installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build installer (core only, without Apple SDK)
+        if: ${{ github.event_name != 'push' && !inputs.include_sdk }}
+        shell: powershell
+        run: |
+          python installer/build_installer.py `
+            --version $env:PKG_VERSION `
+            --toolchain-mode download `
+            --llvm-version $env:LLVM_VERSION `
+            --llvm-sha256 $env:LLVM_SHA256 `
+            --python-base-exe python `
+            --no-include-sdk `
+            --out-dir dist/installer `
+            --work-dir build/installer
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify silent install, auto-registration, toolchain and silent uninstall (with SDK)
+        if: ${{ github.event_name == 'push' || inputs.include_sdk }}
+        shell: powershell
+        run: |
+          $setup = (Get-ChildItem dist/installer/*-setup.exe | Select-Object -First 1).FullName
+          python installer/verify_installer.py --installer $setup --work-dir build/installer-verify --expect-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify silent install, auto-registration and silent uninstall (without SDK)
+        if: ${{ github.event_name != 'push' && !inputs.include_sdk }}
+        shell: powershell
+        run: |
+          $setup = (Get-ChildItem dist/installer/*-setup.exe | Select-Object -First 1).FullName
+          python installer/verify_installer.py --installer $setup --work-dir build/installer-verify --no-expect-sdk
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload installer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: XCodeCross-Windows-x64-Installer
+          path: |
+            dist/installer/*-setup.exe
+            dist/installer/*.sha256
+            dist/installer/build-manifest.json
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Write job summary
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $m = Get-Content dist/installer/build-manifest.json -Raw | ConvertFrom-Json
+          $sizeMb = [math]::Round($m.setup_size / 1MB, 1)
+          $summary = @"
+          ## XCodeCross Windows Installer Built
+
+          | Field | Value |
+          | --- | --- |
+          | File | ``$($m.setup_file)`` |
+          | Version | ``$($m.version)`` |
+          | Size | $sizeMb MiB |
+          | SHA256 | ``$($m.setup_sha256)`` |
+          | Includes Apple SDK | $($m.include_sdk) |
+          | Silent install | ``$($m.setup_file) /S`` (custom dir: ``... /S /D=C:\Your\Path`` last argument, unquoted) |
+          | Silent uninstall | ``uninstall.exe /S`` (keep SDK: add ``/KEEP-SDKS``) |
+
+          Installation automatically runs ``Register-XCodeCross.bat /quiet`` under HKCU (no admin required).
+          "@
+          $summary | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+      - name: Publish GitHub Release
+        if: ${{ github.ref_type == 'tag' || inputs.publish_release }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
+          PRERELEASE_INPUT: ${{ inputs.prerelease }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+          } elseif ($env:RELEASE_TAG_INPUT) {
+            $tag = $env:RELEASE_TAG_INPUT
+          } else {
+            $tag = "v$env:PKG_VERSION"
+          }
+          gh release view $tag --repo $env:GITHUB_REPOSITORY 2>&1 | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            $createArgs = @('release', 'create', $tag, '--repo', $env:GITHUB_REPOSITORY, '--title', "XCodeCross $tag", '--generate-notes')
+            if ($env:GITHUB_REF_TYPE -ne 'tag') {
+              $createArgs += @('--target', $env:GITHUB_SHA)
+              if ($env:PRERELEASE_INPUT -eq 'true') {
+                $createArgs += '--prerelease'
+              }
+            }
+            & gh @createArgs
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $files = @(Get-ChildItem dist/installer/*-setup.exe, dist/installer/*.sha256, dist/installer/build-manifest.json | ForEach-Object { $_.FullName })
+          gh release upload $tag $files --clobber --repo $env:GITHUB_REPOSITORY
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

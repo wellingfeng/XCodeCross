@@ -1,0 +1,1 @@
+"""XCodeCross IDE package."""

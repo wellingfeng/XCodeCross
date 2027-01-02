@@ -68,47 +68,183 @@ def _has_win_invalid_segment(rel_posix: str) -> bool:
     return False
 
 
+_REPARSE_ATTR = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
 def _safe_join(root: Path, rel_posix: str) -> Path:
     norm = posixpath.normpath("/" + rel_posix.replace("\\", "/")).lstrip("/")
     if not norm or norm == ".":
         return root
-    out = root.joinpath(*norm.split("/"))
-    if not str(out.resolve(strict=False)).lower().startswith(str(root.resolve(strict=False)).lower()):
+    parts = [seg for seg in norm.split("/") if seg and seg != ".."]
+    if not parts or ".." in parts or any(":" in seg for seg in parts):
         raise ValueError(f"Path traversal blocked: {rel_posix}")
-    return out
+    return root.joinpath(*parts)
 
 
-def _win_long_path(p: Path) -> str:
-    s = str(p.resolve(strict=False))
-    if os.name == "nt" and not s.startswith("\\\\?\\") and len(s) >= 240:
-        return "\\\\?\\" + s
+def _win_long_path(p: Path | str) -> str:
+    s = str(p)
+    if os.name == "nt":
+        if s.startswith("\\\\?\\"):
+            return s
+        s = os.path.normpath(os.path.abspath(s))
+        if len(s) >= 240:
+            return "\\\\?\\" + s
     return s
 
 
-def _remove_existing(path: Path) -> None:
-    if not path.exists() and not path.is_symlink():
+def _mkdirs(path: Path) -> None:
+    os.makedirs(_win_long_path(path), exist_ok=True)
+
+
+def _path_exists(path: Path) -> bool:
+    return os.path.exists(_win_long_path(path))
+
+
+def _is_dir(path: Path) -> bool:
+    return os.path.isdir(_win_long_path(path))
+
+
+def _rmtree_reparse_safe(path_str: str) -> None:
+    lp = _win_long_path(path_str)
+    if not os.path.lexists(lp):
         return
-    if path.is_dir() and not path.is_symlink():
-        # Check if NTFS junction/reparse point before rmtree
+    try:
+        st = os.lstat(lp)
+    except OSError:
+        return
+    is_rep = bool(getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR)
+    if is_rep or not stat.S_ISDIR(st.st_mode):
         try:
-            st = os.lstat(path)
-            if os.name == "nt" and (st.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT):
-                os.rmdir(path)
-                return
+            os.rmdir(lp)
+            return
         except OSError:
             pass
-        shutil.rmtree(path, ignore_errors=True)
+        try:
+            os.unlink(lp)
+        except OSError:
+            pass
+        return
+    try:
+        with os.scandir(lp) as it:
+            names = [e.name for e in it]
+    except OSError:
+        names = []
+    for name in names:
+        _rmtree_reparse_safe(os.path.join(lp, name))
+    try:
+        os.rmdir(lp)
+    except OSError:
+        pass
+
+
+def _remove_existing(path: Path) -> None:
+    _rmtree_reparse_safe(str(path))
+
+
+def _is_junction(path: Path | str) -> bool:
+    try:
+        st = os.lstat(str(path))
+    except OSError:
+        return False
+    if not (getattr(st, "st_file_attributes", 0) & _REPARSE_ATTR):
+        return False
+    tag = getattr(st, "st_reparse_tag", None)
+    return tag == 0xA0000003 if tag is not None else True
+
+
+def _create_junction_native(link_path: Path, target_dir: Path) -> bool:
+    try:
+        import ctypes
+        from ctypes import wintypes
+    except ImportError:
+        return False
+
+    target_abs = os.path.normpath(os.path.abspath(str(target_dir)))
+    if target_abs.startswith("\\\\?\\UNC\\"):
+        sub = "\\??\\UNC\\" + target_abs[8:]
+    elif target_abs.startswith("\\\\?\\"):
+        sub = "\\??\\" + target_abs[4:]
+    elif target_abs.startswith("\\\\"):
+        sub = "\\??\\UNC\\" + target_abs.lstrip("\\")
     else:
-        path.unlink(missing_ok=True)
+        sub = "\\??\\" + target_abs
+    prn = target_abs
+
+    sub_raw = sub.encode("utf-16-le")
+    sub_buf = sub_raw + b"\x00\x00"
+    prn_raw = prn.encode("utf-16-le")
+    prn_buf = prn_raw + b"\x00\x00"
+    path_buf = sub_buf + prn_buf
+    data_len = 8 + len(path_buf)
+    if data_len > 0xFFFF:
+        return False
+    reparse_buf = (
+        struct.pack("<IHH", 0xA0000003, data_len, 0)
+        + struct.pack("<HHHH", 0, len(sub_raw), len(sub_buf), len(prn_raw))
+        + path_buf
+    )
+
+    _mkdirs(link_path.parent)
+    lp = _win_long_path(link_path)
+    if os.path.lexists(lp):
+        return False
+    try:
+        os.mkdir(lp)
+    except FileExistsError:
+        pass
+    except OSError:
+        return False
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+        wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE,
+    ]
+    k32.CreateFileW.restype = wintypes.HANDLE
+    k32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD,
+        ctypes.c_void_p, wintypes.DWORD, ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p,
+    ]
+    k32.DeviceIoControl.restype = wintypes.BOOL
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    k32.CloseHandle.restype = wintypes.BOOL
+
+    h = k32.CreateFileW(
+        lp, 0xC0000000, 0x00000007, None, 3,
+        0x02000000 | 0x00200000, None,
+    )
+    if not h or h == wintypes.HANDLE(-1).value:
+        try:
+            os.rmdir(lp)
+        except OSError:
+            pass
+        return False
+    ok = False
+    try:
+        returned = wintypes.DWORD(0)
+        buf_arr = ctypes.create_string_buffer(reparse_buf, len(reparse_buf))
+        ok = bool(k32.DeviceIoControl(h, 0x000900A4, buf_arr, len(reparse_buf), None, 0, ctypes.byref(returned), None))
+    finally:
+        k32.CloseHandle(h)
+    if not ok:
+        try:
+            os.rmdir(lp)
+        except OSError:
+            pass
+        return False
+    return _is_junction(link_path)
 
 
 def _create_junction(link_path: Path, target_dir: Path) -> bool:
+    _remove_existing(link_path)
+    _mkdirs(link_path.parent)
     if os.name != "nt":
         os.symlink(target_dir, link_path, target_is_directory=True)
         return True
+    if _create_junction_native(link_path, target_dir):
+        return True
     _remove_existing(link_path)
-    link_path.parent.mkdir(parents=True, exist_ok=True)
-    # cmd /c mklink /J works WITHOUT Administrator privileges on NTFS!
+    # Fallback: cmd /c mklink /J works WITHOUT Administrator privileges on NTFS
     res = subprocess.run(
         ["cmd", "/c", "mklink", "/J", str(link_path), str(target_dir)],
         capture_output=True,
@@ -119,7 +255,7 @@ def _create_junction(link_path: Path, target_dir: Path) -> bool:
 
 def _create_file_link_or_copy(link_path: Path, target_file: Path) -> str:
     _remove_existing(link_path)
-    link_path.parent.mkdir(parents=True, exist_ok=True)
+    _mkdirs(link_path.parent)
     try:
         os.link(_win_long_path(target_file), _win_long_path(link_path))
         return "hardlink"
@@ -155,6 +291,7 @@ def materialize_symlinks(root: Path, symlinks: list[SymlinkRecord], stats: Mater
             return None
         return cand
 
+    skipped_cyclic: set[tuple[str, str]] = set()
     pending = list(symlinks)
     for _pass in range(8):
         if not pending:
@@ -164,17 +301,31 @@ def materialize_symlinks(root: Path, symlinks: list[SymlinkRecord], stats: Mater
         for rec in pending:
             link_path = _safe_join(root, rec.rel_path)
             target_path = resolve_target(rec, link_path)
-            if target_path is None or not target_path.exists():
+            if target_path is None:
+                next_pending.append(rec)
+                continue
+
+            link_norm = os.path.normcase(os.path.normpath(str(link_path)))
+            tgt_norm = os.path.normcase(os.path.normpath(str(target_path)))
+            if tgt_norm == link_norm or link_norm.startswith(tgt_norm + "\\"):
+                # Self-referential or parent-pointing link (e.g. Ruby Headers/ruby/ruby -> .)
+                # creates infinite directory loops (ruby/ruby/ruby/...) and breaks recursive tools.
+                if (rec.rel_path, rec.target) not in skipped_cyclic:
+                    skipped_cyclic.add((rec.rel_path, rec.target))
+                    print(f"[SDK] Skip cyclic symlink (self/ancestor): {rec.rel_path} -> {rec.target}", flush=True)
+                continue
+
+            if not _path_exists(target_path):
                 next_pending.append(rec)
                 continue
 
             target_dir_clean = Path(os.path.normpath(str(target_path)))
-            if target_path.is_dir():
+            if _is_dir(target_path):
                 if _create_junction(link_path, target_dir_clean):
                     stats.junctions += 1
                     progressed = True
-                else:
-                    shutil.copytree(target_path, link_path, dirs_exist_ok=True)
+                elif not tgt_norm.startswith(link_norm + "\\"):
+                    shutil.copytree(_win_long_path(target_path), _win_long_path(link_path), dirs_exist_ok=True)
                     stats.symlink_copies += 1
                     progressed = True
             else:
@@ -191,9 +342,9 @@ def materialize_symlinks(root: Path, symlinks: list[SymlinkRecord], stats: Mater
 
     for rec in symlinks:
         link_path = _safe_join(root, rec.rel_path)
-        if os.name == "nt" and os.path.isjunction(str(link_path)) and not os.path.exists(str(link_path)):
+        if os.name == "nt" and _is_junction(link_path) and not _path_exists(link_path):
             target_path = resolve_target(rec, link_path)
-            if target_path is not None and target_path.exists():
+            if target_path is not None and _path_exists(target_path):
                 _create_junction(link_path, Path(os.path.normpath(str(target_path))))
 
     for rec in pending:
@@ -201,7 +352,7 @@ def materialize_symlinks(root: Path, symlinks: list[SymlinkRecord], stats: Mater
 
 
 def extract_sdk_tar(archive_path: Path, dest_dir: Path, strip_top_dir: str | None = None) -> tuple[Path, MaterializeStats]:
-    dest_dir.mkdir(parents=True, exist_ok=True)
+    _mkdirs(dest_dir)
     stats = MaterializeStats()
     symlinks: list[SymlinkRecord] = []
     hardlinks_tar: list[SymlinkRecord] = []
@@ -229,7 +380,7 @@ def extract_sdk_tar(archive_path: Path, dest_dir: Path, strip_top_dir: str | Non
 
             out_path = _safe_join(dest_dir, rel)
             if member.isdir():
-                out_path.mkdir(parents=True, exist_ok=True)
+                _mkdirs(out_path)
             elif member.issym():
                 symlinks.append(SymlinkRecord(rel_path=rel, target=member.linkname))
             elif member.islnk():
@@ -238,7 +389,7 @@ def extract_sdk_tar(archive_path: Path, dest_dir: Path, strip_top_dir: str | Non
                     link_rel = link_rel[len(strip_top_dir) + 1 :]
                 hardlinks_tar.append(SymlinkRecord(rel_path=rel, target=link_rel))
             elif member.isfile():
-                out_path.parent.mkdir(parents=True, exist_ok=True)
+                _mkdirs(out_path.parent)
                 src = tf.extractfile(member)
                 if src is not None:
                     with open(_win_long_path(out_path), "wb") as dst:
@@ -249,7 +400,7 @@ def extract_sdk_tar(archive_path: Path, dest_dir: Path, strip_top_dir: str | Non
     for hl in hardlinks_tar:
         src_p = _safe_join(dest_dir, hl.target)
         dst_p = _safe_join(dest_dir, hl.rel_path)
-        if src_p.exists() and src_p.is_file():
+        if _path_exists(src_p) and os.path.isfile(_win_long_path(src_p)):
             mode = _create_file_link_or_copy(dst_p, src_p)
             if mode == "hardlink":
                 stats.hardlinks += 1

@@ -166,6 +166,8 @@ $cfg = '.\examples\game.local.json'
 
 使用自己有权使用的 P12 和覆盖目标 UDID、App ID、开发证书并允许 `get-task-allow` 的描述文件。`XCROSS_RCODESIGN` 可指向已安装的 `rcodesign.exe`。以下示例沿用已有包示例的 `output`。
 
+**XCodeCross IDE 自动识别真机**：IDE 服务启动后会在后台轮询 USB 设备并在新设备接入时自动执行配对/DDI/RSD 隧道准备，真机会自动出现在 Run Destination 的 `iOS Devices` 分组和 Devices and Simulators 面板中。选择真机作为运行目标后，Build/Run 会编译 iphoneos 产物、签名、安装、启动并抓取日志/截屏。把 `developer.p12`、密码文件（`developer.pass` 或 `signing.json` 中的 `p12_password_file`）和包含目标设备 UDID 的 `development.mobileprovision` 放入 `.ultragamestudio/signing/`，或通过 Devices and Simulators 的「iOS 签名配置…」上传即可；也可用环境变量 `XCROSS_SIGNING_DIR` 指定其他目录。IDE 会把 OpenSSL 3 默认的 AES/PBES2 P12 自动重编码为 rcodesign 0.29 支持的 3DES/SHA1 格式再签名。
+
 ```powershell
 & $xc sign resign-ipa --ipa '.\out\debug\ForSigning.ipa' --out '.\out\debug\Signed.ipa' --p12-file 'E:\Signing\developer.p12' --p12-password-file 'E:\Signing\developer.pass' --mobileprovision 'E:\Signing\development.mobileprovision' --json
 & $xc sign verify --target '.\out\debug\Signed.ipa' --json

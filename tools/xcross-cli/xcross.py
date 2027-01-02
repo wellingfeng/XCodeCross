@@ -44,7 +44,7 @@ XCROSS_ROOT = Path(os.environ.get("XCROSS_ROOT") or _DEFAULT_ROOT).resolve()
 _TOOLS_DIR = XCROSS_ROOT / "tools"
 _PACK_DIR = _TOOLS_DIR / "xcross-pack"
 _DEPLOY_DIR = _TOOLS_DIR / "xcross-deploy"
-for _p in (str(_TOOLS_DIR), str(_PACK_DIR), str(_DEPLOY_DIR)):
+for _p in (str(_THIS_FILE.parent), str(_TOOLS_DIR), str(_PACK_DIR), str(_DEPLOY_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
@@ -68,8 +68,9 @@ DEFAULT_MAC_TMP_BASE = "~/Desktop/XCodeCross/tmp"
 
 
 def _deploy_cmd() -> list[str]:
-    venv = _DEPLOY_DIR / ".venv" / "Scripts" / "python.exe"
-    return [str(venv) if venv.is_file() else sys.executable, str(_DEPLOY_DIR / "xcross_deploy.py")]
+    from xcross_core.python_runtime import find_runtime_python
+
+    return [str(find_runtime_python(XCROSS_ROOT)), str(_DEPLOY_DIR / "xcross_deploy.py")]
 
 
 def _device_cmd() -> list[str]:
@@ -113,6 +114,8 @@ def _run_proc(
 ) -> subprocess.CompletedProcess[str]:
     run_env = dict(os.environ)
     run_env.setdefault("XCROSS_ROOT", str(XCROSS_ROOT))
+    run_env["PYTHONUTF8"] = "1"
+    run_env["PYTHONIOENCODING"] = "utf-8"
     if env:
         run_env.update(env)
     return subprocess.run(
@@ -1083,7 +1086,9 @@ def cmd_install_ios_device(args: argparse.Namespace) -> int:
         cmd.append(args.bundle_id)
     elif action == "screenshot":
         if args.out_dir:
-            cmd.append(str(args.out_dir))
+            out_dir_p = Path(args.out_dir)
+            out_file = out_dir_p if out_dir_p.suffix.lower() == ".png" else (out_dir_p / "screenshot.png")
+            cmd.extend(["--out", str(out_file)])
 
     if args.extra:
         cmd.extend(args.extra)
@@ -1169,20 +1174,48 @@ def cmd_install_ios_sim(args: argparse.Namespace) -> int:
         except Exception:
             pass
     screenshots = [str(p) for p in sorted(out_dir.glob("*.png"))]
-    return _emit(
-        {
-            "ok": proc.returncode == 0,
-            "command": "xcross install ios-sim",
-            "returncode": proc.returncode,
-            "out_dir": str(out_dir),
-            "result": parsed_result,
-            "screenshots": screenshots,
-            "stdout": _tail(proc.stdout) if proc.returncode != 0 else "",
-            "stderr": _tail(proc.stderr) if proc.returncode != 0 else "",
-            "duration_sec": round(time.time() - t0, 2),
-        },
-        True,
-    )
+    ok = proc.returncode == 0
+    black_check_info: Any = None
+    if getattr(args, "agent_black_check", False) and args.udid:
+        if args.udid.upper() in PROTECTED_SIM_UDIDS:
+            black_check_info = {"ok": False, "error": "protected_udid"}
+            ok = False
+        else:
+            try:
+                sys.path.insert(0, str(_TOOLS_DIR / "xcross-ide"))
+                from xcross_sim_cli import _is_black_png
+                from sim_workbench import SimWorkbench
+
+                wb = SimWorkbench(None)
+                try:
+                    st, raw = wb.screenshot_bytes(args.udid, "png")
+                finally:
+                    wb.stop()
+                if st == 200 and raw[:4] == b"\x89PNG":
+                    black, stats = _is_black_png(raw)
+                    black_check_info = {"ok": not black, "status": st, "isBlack": black, **stats}
+                    if black:
+                        ok = False
+                else:
+                    black_check_info = {"ok": False, "status": st, "error": "agent screenshot failed"}
+                    ok = False
+            except Exception as exc:
+                black_check_info = {"ok": False, "error": str(exc)}
+                ok = False
+    payload = {
+        "ok": ok,
+        "command": "xcross install ios-sim",
+        "returncode": 0 if ok else (proc.returncode or 1),
+        "out_dir": str(out_dir),
+        "result": parsed_result,
+        "screenshots": screenshots,
+        "stdout": _tail(proc.stdout) if proc.returncode != 0 else "",
+        "stderr": _tail(proc.stderr) if proc.returncode != 0 else "",
+        "duration_sec": round(time.time() - t0, 2),
+    }
+    if black_check_info is not None:
+        payload["agentBlackCheck"] = black_check_info
+    return _emit(payload, True)
 
 
 def cmd_install_mac(args: argparse.Namespace) -> int:
@@ -1801,6 +1834,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_is.add_argument("--leave-running", action="store_true")
     p_is.add_argument("--fail-on-black", action="store_true")
     p_is.add_argument("--attach", action="store_true")
+    p_is.add_argument("--agent-black-check", action="store_true", help="Optionally run an XCrossSimAgent screenshot black-frame check after smoke")
     _add_json_flag(p_is)
     p_is.set_defaults(func=cmd_install_ios_sim)
 
@@ -1876,10 +1910,17 @@ def build_parser() -> argparse.ArgumentParser:
     _add_json_flag(p_xr)
     p_xr.set_defaults(func=cmd_xcode_rules)
 
+    from xcross_sim_cli import register_sim_parser
+
+    register_sim_parser(sub, _add_json_flag)
     return parser
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "ide":
+        ide_launcher = _TOOLS_DIR / "xcross-ide" / "launch_ide.py"
+        return subprocess.call([sys.executable, str(ide_launcher), *sys.argv[2:]])
+
     if len(sys.argv) >= 2 and sys.argv[1] in ("device", "debug", "instruments"):
         # Preserve the interactive terminal, the device CLI's --json envelope and exit codes.
         args = sys.argv[2:] if sys.argv[1] == "device" else sys.argv[1:]

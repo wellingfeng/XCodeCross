@@ -1,0 +1,722 @@
+/* XCodeCross — Unified macOS Control Skin
+ * Loaded last in every window (index.html, rdg-window.html, sim-window.html).
+ * Self-contained tokens so standalone RDG / simulator windows do not depend on styles.css.
+ */
+
+:root {
+  color-scheme: dark;
+  --mc-font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --mc-text: #f2f4f8;
+  --mc-text-2: rgba(235, 235, 245, 0.66);
+  --mc-accent: #0a84ff;
+  --mc-sb-thumb: rgba(255, 255, 255, 0.24);
+  --mc-sb-thumb-hover: rgba(255, 255, 255, 0.36);
+  --mc-sb-thumb-active: rgba(255, 255, 255, 0.48);
+  --mc-field-bg: rgba(118, 118, 128, 0.14);
+  --mc-field-bg-hover: rgba(118, 118, 128, 0.22);
+  --mc-field-border: rgba(255, 255, 255, 0.13);
+  --mc-field-border-hover: rgba(255, 255, 255, 0.2);
+  --mc-check-bg: rgba(118, 118, 128, 0.24);
+  --mc-check-border: rgba(255, 255, 255, 0.22);
+  --mc-focus-ring: 0 0 0 3px rgba(10, 132, 255, 0.28);
+  --mc-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.1 4.5 6 1.8l2.9 2.7M3.1 7.5 6 10.2l2.9-2.7' fill='none' stroke='%23aeb6c4' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --mc-check-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.3 4.8 8.5 9.5 3.6' fill='none' stroke='%23ffffff' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  --mc-dash-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E");
+}
+
+body.theme-light,
+body.xcp-light {
+  color-scheme: light;
+  --mc-text: #1d1d1f;
+  --mc-text-2: rgba(60, 60, 67, 0.66);
+  --mc-sb-thumb: rgba(0, 0, 0, 0.22);
+  --mc-sb-thumb-hover: rgba(0, 0, 0, 0.34);
+  --mc-sb-thumb-active: rgba(0, 0, 0, 0.44);
+  --mc-field-bg: rgba(255, 255, 255, 0.85);
+  --mc-field-bg-hover: rgba(255, 255, 255, 0.98);
+  --mc-field-border: rgba(0, 0, 0, 0.16);
+  --mc-field-border-hover: rgba(0, 0, 0, 0.26);
+  --mc-check-bg: rgba(255, 255, 255, 0.95);
+  --mc-check-border: rgba(0, 0, 0, 0.22);
+  --mc-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3.1 4.5 6 1.8l2.9 2.7M3.1 7.5 6 10.2l2.9-2.7' fill='none' stroke='%235f6470' stroke-width='1.35' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+/* --------------------------------------------------------------------------
+ * 1. Scrollbars — macOS slim pill overlay look (no arrows, no track gutter fill)
+ * Higher specificity than component rules and late-injected <style> tags, while
+ * never touching `display` so explicitly hidden strips stay hidden.
+ * Never set standard `scrollbar-width`/`scrollbar-color` here: Chromium 121+
+ * disables ::-webkit-scrollbar styling when those are non-auto.
+ * -------------------------------------------------------------------------- */
+@supports not selector(::-webkit-scrollbar) {
+  :root * {
+    scrollbar-width: thin;
+  }
+}
+:root::-webkit-scrollbar,
+:root body *::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+  background-color: transparent;
+}
+:root body *::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+  background: transparent;
+}
+:root body *::-webkit-scrollbar-track,
+:root body *::-webkit-scrollbar-track-piece,
+:root body *::-webkit-scrollbar-corner {
+  background: transparent;
+  background-color: transparent;
+  background-image: none;
+  border: 0;
+  box-shadow: none;
+}
+:root body *::-webkit-scrollbar-thumb {
+  background-color: var(--mc-sb-thumb) !important;
+  background-image: none !important;
+  border: 2px solid transparent !important;
+  background-clip: padding-box !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+  min-height: 28px;
+  min-width: 28px;
+  transition: background-color 0.15s ease;
+}
+:root body *:hover::-webkit-scrollbar-thumb,
+:root body *.xc-scrolling::-webkit-scrollbar-thumb {
+  background-color: var(--mc-sb-thumb-hover) !important;
+}
+:root body *::-webkit-scrollbar-thumb:hover {
+  background-color: var(--mc-sb-thumb-active) !important;
+}
+:root body *::-webkit-scrollbar-thumb:active {
+  background-color: var(--mc-sb-thumb-active) !important;
+}
+
+/* Intentionally hidden horizontal strips & compact tab overflow bar */
+.xrdg-meta-strip::-webkit-scrollbar,
+.xrdg-canvas-bar::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:root body .editor-tabs::-webkit-scrollbar {
+  width: 0;
+  height: 6px;
+}
+:root body .editor-tabs::-webkit-scrollbar-thumb {
+  border-width: 1.5px !important;
+}
+
+html.theme-light {
+  color-scheme: light;
+}
+
+/* --------------------------------------------------------------------------
+ * 2. <select> — macOS NSPopUpButton face (keeps native element, value & events)
+ * -------------------------------------------------------------------------- */
+html body select {
+  color-scheme: dark;
+}
+html body.theme-light select,
+html body.xcp-light select {
+  color-scheme: light;
+}
+html body select:not([multiple]) {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  background-color: var(--mc-field-bg);
+  background-image: var(--mc-chevron) !important;
+  background-repeat: no-repeat !important;
+  background-position: right 7px center !important;
+  background-size: 12px 12px !important;
+  border: 1px solid var(--mc-field-border);
+  border-radius: 7px;
+  color: var(--mc-text);
+  padding-right: 26px !important;
+  font-family: var(--mc-font-ui);
+  outline: none;
+  cursor: default;
+  text-overflow: ellipsis;
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.14s ease;
+}
+html body select:not([multiple]):hover:not(:disabled) {
+  background-color: var(--mc-field-bg-hover);
+  border-color: var(--mc-field-border-hover);
+}
+html body select:not([multiple]):focus,
+html body select:not([multiple]):focus-visible {
+  background-color: var(--mc-field-bg);
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+  outline: none;
+}
+html body select:not([multiple]):disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
+html body select option,
+html body select optgroup {
+  font-family: var(--mc-font-ui);
+}
+html body select[multiple] {
+  appearance: none;
+  -webkit-appearance: none;
+  border-radius: 8px;
+  border: 1px solid var(--mc-field-border);
+  background-color: rgba(10, 12, 16, 0.4);
+  color: var(--mc-text);
+  font-family: var(--mc-font-ui);
+  padding: 3px;
+  outline: none;
+}
+html body select[multiple]:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+html body select[multiple] option {
+  border-radius: 5px;
+  padding: 4px 8px;
+}
+
+/* Specific compact select contexts (override late-injected sim-panel rules) */
+html body .xcs-root select.xcs-sel {
+  background-color: rgba(118, 118, 128, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 7px;
+  color: var(--mc-text);
+  padding-right: 25px !important;
+}
+html body .xcs-root select.xcs-sel:hover:not(:disabled) {
+  background-color: rgba(118, 118, 128, 0.23);
+  border-color: rgba(255, 255, 255, 0.22);
+}
+html body .xcs-root select.xcs-sel:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+
+/* --------------------------------------------------------------------------
+ * 3. Checkboxes & radios — macOS rounded check square & blue radio dot
+ * -------------------------------------------------------------------------- */
+html body input[type="checkbox"],
+html body input.xcp-input[type="checkbox"] {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  box-sizing: border-box;
+  width: 14px !important;
+  height: 14px !important;
+  min-width: 14px !important;
+  min-height: 14px !important;
+  max-width: 14px !important;
+  max-height: 14px !important;
+  padding: 0 !important;
+  margin: 0;
+  flex: 0 0 auto;
+  vertical-align: middle;
+  border-radius: 4px;
+  border: 1px solid var(--mc-check-border);
+  background-color: var(--mc-check-bg);
+  background-image: none;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 11px 11px;
+  box-shadow: inset 0 1px 1px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  position: relative;
+  accent-color: #0a84ff;
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+html body input[type="checkbox"]:hover:not(:disabled) {
+  border-color: rgba(10, 132, 255, 0.55);
+}
+html body input[type="checkbox"]:checked,
+html body input.xcp-input[type="checkbox"]:checked,
+html body input[type="checkbox"]:indeterminate,
+html body input.xcp-input[type="checkbox"]:indeterminate {
+  background-color: #0a84ff;
+  border-color: #0a84ff;
+  background-image: var(--mc-check-icon), linear-gradient(180deg, #2d96ff 0%, #0a84ff 100%);
+  background-size: 11px 11px, 100% 100%;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0.5px 2px rgba(10, 132, 255, 0.28);
+}
+html body input[type="checkbox"]:indeterminate,
+html body input.xcp-input[type="checkbox"]:indeterminate {
+  background-image: var(--mc-dash-icon), linear-gradient(180deg, #2d96ff 0%, #0a84ff 100%);
+}
+html body input[type="checkbox"]:focus,
+html body input.xcp-input[type="checkbox"]:focus,
+html body input[type="checkbox"]:focus-visible {
+  outline: none !important;
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+html body input[type="checkbox"]:disabled,
+html body input.xcp-input[type="checkbox"]:disabled {
+  opacity: 0.42 !important;
+  cursor: default;
+  box-shadow: none;
+}
+html body input[type="checkbox"]::after,
+html body input.xc-checkbox:checked::after {
+  content: none !important;
+}
+html body input.xc-checkbox {
+  border-radius: 4px;
+}
+
+html body input[type="radio"] {
+  appearance: none !important;
+  -webkit-appearance: none !important;
+  box-sizing: border-box;
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  margin: 0;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  border: 1px solid var(--mc-check-border);
+  background-color: var(--mc-check-bg);
+  background-image: none;
+  background-position: center;
+  background-repeat: no-repeat;
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+html body input[type="radio"]:checked {
+  border-color: #0a84ff;
+  background-color: #0a84ff;
+  background-image: radial-gradient(circle at center, #ffffff 0 3px, transparent 3.4px);
+}
+html body input[type="radio"]:focus {
+  outline: none;
+  box-shadow: var(--mc-focus-ring);
+}
+html body input[type="radio"]:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+/* --------------------------------------------------------------------------
+ * 4. Range sliders (if present) — macOS 4px track + white knob
+ * -------------------------------------------------------------------------- */
+html body input[type="range"] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 20px;
+  background: transparent;
+  border: none;
+  cursor: default;
+  outline: none;
+}
+html body input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(128, 128, 135, 0.34);
+}
+html body input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 0.5px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+html body input[type="range"]:focus-visible::-webkit-slider-thumb {
+  box-shadow: var(--mc-focus-ring), 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+
+/* --------------------------------------------------------------------------
+ * 5. File inputs — macOS rounded translucent button + clean filename area
+ * (Width stays governed by inline/component sizing.)
+ * -------------------------------------------------------------------------- */
+html body input[type="file"] {
+  border-radius: 7px;
+  border: 1px solid var(--mc-field-border);
+  background-color: var(--mc-field-bg);
+  color: var(--mc-text-2);
+  font-family: var(--mc-font-ui);
+  font-size: 11.5px;
+  padding: 0 8px 0 2px;
+  outline: none;
+}
+html body input[type="file"]::file-selector-button {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 22px;
+  margin: 0 8px 0 1px;
+  padding: 0 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.11);
+  color: var(--mc-text);
+  font-family: var(--mc-font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: default;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+body.theme-light input[type="file"]::file-selector-button,
+body.xcp-light input[type="file"]::file-selector-button {
+  border-color: rgba(0, 0, 0, 0.12);
+  background-color: rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0.5px 2px rgba(0, 0, 0, 0.08);
+}
+html body input[type="file"]::file-selector-button:hover {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+html body input[type="file"]:focus-visible {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+
+/* --------------------------------------------------------------------------
+ * 6. Text inputs — font & focus consistency on explicit IDE classes only
+ * (Monaco internal inputs and borderless filter boxes are intentionally excluded.)
+ * -------------------------------------------------------------------------- */
+html body .xrdg-input {
+  background-color: rgba(10, 12, 16, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 7px;
+  color: #eef1f6;
+  font-family: var(--mc-font-ui);
+  outline: none;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+html body .xrdg-input:focus {
+  background-color: rgba(10, 12, 16, 0.78);
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+
+html body .xcp-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html body .xcs-input {
+  font-family: var(--mc-font-ui);
+  border-radius: 7px;
+}
+html body .xcp-textarea,
+html body .xcs-ta {
+  border-radius: 7px;
+}
+html body .xcp-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):focus,
+html body .xcp-textarea:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+  outline: none;
+}
+
+/* Root <body> scrollbar itself (not matched by :root body *) */
+:root > body::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+  background: transparent;
+}
+:root > body::-webkit-scrollbar-button {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+:root > body::-webkit-scrollbar-track,
+:root > body::-webkit-scrollbar-track-piece,
+:root > body::-webkit-scrollbar-corner {
+  background: transparent;
+  border: 0;
+}
+:root > body::-webkit-scrollbar-thumb {
+  background-color: var(--mc-sb-thumb) !important;
+  border: 2px solid transparent !important;
+  background-clip: padding-box !important;
+  border-radius: 999px !important;
+  box-shadow: none !important;
+}
+
+/* Narrow debug sub-tab bar: horizontal scroll strip instead of spilling under neighbor panes */
+#debug-vars-pane .pane-subbar.xcp-subbar-tight {
+  padding: 0 5px;
+  gap: 3px;
+  overflow-x: auto !important;
+  overflow-y: hidden !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#debug-vars-pane .pane-subbar.xcp-subbar-tight::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+#debug-vars-pane .pane-subbar.xcp-subbar-tight button {
+  padding-left: 5px !important;
+  padding-right: 5px !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Device Logs toolbar in narrow debug pane: wrap buttons instead of crushing filter input */
+.xcp-devlogs-wrap > .xcp-row {
+  flex-wrap: wrap;
+}
+.xcp-devlogs-wrap > .xcp-row input.xcp-input {
+  min-width: 130px;
+  flex: 1 1 140px;
+}
+
+/* Light-theme field colors regardless of theme-light vs xcp-light sync timing */
+html body.theme-light .xcp-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html body.theme-light .xcp-textarea,
+html body.xcp-light .xcp-input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+html body.xcp-light .xcp-textarea {
+  background-color: rgba(255, 255, 255, 0.88);
+  color: #1d1d1f;
+  border-color: rgba(0, 0, 0, 0.16);
+}
+html body.theme-light .xcp-input:not([type="checkbox"]):focus,
+html body.xcp-light .xcp-input:not([type="checkbox"]):focus,
+html body.theme-light .xcp-textarea:focus,
+html body.xcp-light .xcp-textarea:focus {
+  border-color: #007aff;
+  box-shadow: 0 0 0 3px rgba(0, 122, 255, 0.2);
+}
+body.theme-light .xcp-bs-key,
+body.xcp-light .xcp-bs-key {
+  color: #0071e3;
+}
+html body .xcs-root .xcs-input:focus,
+html body .xcs-root .xcs-ta:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+  outline: none;
+}
+
+html body .xdp-new-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="button"]):not([type="submit"]) {
+  font-family: var(--mc-font-ui);
+  border-radius: 7px;
+  background-color: rgba(10, 12, 16, 0.32);
+  border-color: var(--mc-field-border);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+html body .xdp-new-bar input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="button"]):not([type="submit"]):focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+
+html body #gpu-panel .gp-in {
+  font-family: var(--mc-font-ui);
+  border-radius: 7px;
+  background-color: rgba(18, 19, 24, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+html body #gpu-panel .gp-in:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+html body #gpu-panel .gp-b {
+  font-family: var(--mc-font-ui);
+  border-radius: 7px;
+  border-color: rgba(255, 255, 255, 0.14);
+  background-color: rgba(255, 255, 255, 0.09);
+}
+html body #gpu-panel .gp-b:hover {
+  background-color: rgba(255, 255, 255, 0.15);
+}
+
+html body .text-input {
+  box-sizing: border-box;
+}
+html body .text-input:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+
+/* Keyboard focus ring on push/icon buttons (Mac accent halo, no dotted outline) */
+html body button:focus-visible,
+html body [role="button"]:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.32);
+}
+html body .xc-win-dot:focus-visible,
+html body .xrdg-win-dot:focus-visible {
+  box-shadow: 0 0 0 3px rgba(10, 132, 255, 0.45), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+}
+
+/* --------------------------------------------------------------------------
+ * 7. Traffic lights — bare circles on chrome in Mac red / amber / green order
+ * -------------------------------------------------------------------------- */
+html body .xc-win-controls,
+html body .xrdg-win-pill {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  padding: 4px 6px;
+  gap: 8px;
+}
+html body .xrdg-win-dot {
+  width: 12px;
+  height: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 0 0 0.5px rgba(0, 0, 0, 0.35);
+}
+
+/* --------------------------------------------------------------------------
+ * 8. RDG window chrome — Mac push buttons, segmented control, menus
+ * -------------------------------------------------------------------------- */
+html body .xrdg-mb-item,
+html body .xrdg-menu-item,
+html body .xrdg-btn,
+html body .xrdg-tab {
+  font-family: var(--mc-font-ui);
+}
+html body .xrdg-mb-item.active {
+  background-color: #0a84ff;
+  border-radius: 5px;
+}
+html body .xrdg-menu-pop {
+  background-color: rgba(34, 36, 43, 0.88);
+  background-image: none;
+  backdrop-filter: blur(32px) saturate(180%);
+  -webkit-backdrop-filter: blur(32px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 11px;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+html body .xrdg-menu-item:hover:not(.disabled) {
+  background-color: #0a84ff;
+  color: #ffffff;
+}
+html body .xrdg-menu-item.danger:hover {
+  background-color: #ff453a;
+  color: #ffffff;
+}
+
+html body .xrdg-topbar {
+  background-color: rgba(28, 32, 40, 0.96);
+  background-image: none;
+  border-bottom-color: rgba(255, 255, 255, 0.09);
+}
+
+html body .xrdg-btn {
+  background-color: rgba(255, 255, 255, 0.085);
+  background-image: none;
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 7px;
+  color: #eef1f6;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 0.5px 1.5px rgba(0, 0, 0, 0.2);
+  transition: background-color 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+html body .xrdg-btn:hover:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.15);
+  background-image: none;
+  border-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+html body .xrdg-btn:active:not(:disabled) {
+  background-color: rgba(255, 255, 255, 0.1);
+  background-image: none;
+}
+html body .xrdg-btn.primary {
+  background-color: #0a84ff;
+  background-image: linear-gradient(180deg, #2d96ff 0%, #0a84ff 100%);
+  border-color: rgba(0, 105, 220, 0.85);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 1px 3px rgba(10, 132, 255, 0.32);
+}
+html body .xrdg-btn.primary:hover:not(:disabled) {
+  background-color: #1b8cff;
+  background-image: linear-gradient(180deg, #45a6ff 0%, #1b8cff 100%);
+  border-color: rgba(20, 120, 230, 0.9);
+}
+html body .xrdg-btn.primary:active:not(:disabled) {
+  background-image: linear-gradient(180deg, #0068d6 0%, #0a84ff 100%);
+}
+html body .xrdg-btn.danger {
+  background-color: rgba(255, 69, 58, 0.13);
+  background-image: none;
+  border-color: rgba(255, 69, 58, 0.32);
+  color: #ff6961;
+  box-shadow: none;
+}
+html body .xrdg-btn.danger:hover:not(:disabled) {
+  background-color: rgba(255, 69, 58, 0.22);
+  background-image: none;
+  border-color: rgba(255, 69, 58, 0.48);
+  color: #ff8580;
+}
+html body .xrdg-btn.active {
+  background-color: rgba(10, 132, 255, 0.2);
+  background-image: none;
+  border-color: rgba(10, 132, 255, 0.5);
+  color: #6ec1ff;
+  box-shadow: none;
+}
+html body .xrdg-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  box-shadow: none;
+}
+
+html body .xrdg-tabs {
+  background-color: rgba(118, 118, 128, 0.18);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 2px;
+  gap: 2px;
+}
+html body .xrdg-tabs .xrdg-tab {
+  height: 25px;
+  border-radius: 6px;
+  color: rgba(235, 235, 245, 0.68);
+  font-weight: 500;
+  box-shadow: none;
+}
+html body .xrdg-tabs .xrdg-tab:hover:not(.active) {
+  background-color: rgba(255, 255, 255, 0.06);
+  color: #f2f4f8;
+}
+html body .xrdg-tabs .xrdg-tab.active {
+  background-color: rgba(255, 255, 255, 0.17);
+  background-image: none;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* --------------------------------------------------------------------------
+ * 9. Modal input sheet (replaces prompt()) — sit above drawers & RDG overlay
+ * -------------------------------------------------------------------------- */
+#input-modal.modal-backdrop {
+  z-index: 100060;
+}
+#input-modal .modal-box {
+  border-radius: 14px;
+  padding: 18px 20px 16px;
+}
+#input-modal .modal-box .text-input {
+  font-family: var(--mc-font-ui);
+  background-color: rgba(118, 118, 128, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 7px;
+  padding: 7px 10px;
+}
+#input-modal .modal-box .text-input:focus {
+  border-color: #0a84ff;
+  box-shadow: var(--mc-focus-ring);
+}
+#input-modal .modal-box .btn-primary,
+#input-modal .modal-box .btn-secondary {
+  border-radius: 7px;
+  height: 28px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+body.theme-light #input-modal .modal-box .text-input,
+body.xcp-light #input-modal .modal-box .text-input {
+  background-color: rgba(255, 255, 255, 0.9);
+  border-color: rgba(0, 0, 0, 0.16);
+}

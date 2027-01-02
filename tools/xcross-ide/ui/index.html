@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" id="meta-theme-color" content="#13151b" />
+  <title>XCodeCross IDE</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="icon" href="/assets/xcross-ide.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/ide-pro.css" />
+  <link rel="stylesheet" href="/gpu-rdg-view.css" />
+  <link rel="stylesheet" href="/macos-controls.css" />
+</head>
+<body>
+  <div class="xc-app-frame" id="xc-app-frame">
+    <!-- Frameless 8-Way Resize Handles (Active in Native WebView2 Host) -->
+    <div class="xc-resize-edge edge-n" data-resize="n"></div>
+    <div class="xc-resize-edge edge-s" data-resize="s"></div>
+    <div class="xc-resize-edge edge-e" data-resize="e"></div>
+    <div class="xc-resize-edge edge-w" data-resize="w"></div>
+    <div class="xc-resize-edge edge-nw" data-resize="nw"></div>
+    <div class="xc-resize-edge edge-ne" data-resize="ne"></div>
+    <div class="xc-resize-edge edge-sw" data-resize="sw"></div>
+    <div class="xc-resize-edge edge-se" data-resize="se"></div>
+
+    <!-- Integrated Frameless XCodeCross Menu Bar + Window Controls -->
+    <div class="xc-menubar" id="xc-menubar" data-drag-region>
+      <div class="menubar-left">
+        <span class="menubar-brand-ico" id="menubar-brand-ico"></span>
+        <nav class="menubar-nav" id="menubar-nav" role="menubar" aria-label="XCodeCross 菜单栏">
+          <button class="mb-item mb-app" data-menu="xcross" role="menuitem">XCodeCross</button>
+          <button class="mb-item" data-menu="file" role="menuitem">File</button>
+          <button class="mb-item" data-menu="edit" role="menuitem">Edit</button>
+          <button class="mb-item" data-menu="view" role="menuitem">View</button>
+          <button class="mb-item" data-menu="find" role="menuitem">Find</button>
+          <button class="mb-item" data-menu="navigate" role="menuitem">Navigate</button>
+          <button class="mb-item" data-menu="editor" role="menuitem">Editor</button>
+          <button class="mb-item" data-menu="product" role="menuitem">Product</button>
+          <button class="mb-item" data-menu="debug" role="menuitem">Debug</button>
+          <button class="mb-item" data-menu="integrate" role="menuitem">Integrate</button>
+          <button class="mb-item" data-menu="window" role="menuitem">Window</button>
+          <button class="mb-item" data-menu="help" role="menuitem">Help</button>
+        </nav>
+      </div>
+
+      <div class="menubar-drag" id="menubar-drag">
+        <span class="menubar-window-title" id="menubar-window-title">XCodeCross IDE</span>
+      </div>
+
+      <div class="xc-win-controls" id="xc-win-controls" aria-label="窗口控制">
+        <button class="xc-win-dot red" id="btn-win-close" title="关闭窗口" aria-label="关闭窗口">
+          <svg viewBox="0 0 12 12" width="8" height="8"><path d="M3 3L9 9M9 3L3 9" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
+        </button>
+        <button class="xc-win-dot amber" id="btn-win-min" title="最小化" aria-label="最小化">
+          <svg viewBox="0 0 12 12" width="8" height="8"><path d="M2.2 6H9.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/></svg>
+        </button>
+        <button class="xc-win-dot green" id="btn-win-max" title="最大化 / 还原" aria-label="最大化">
+          <svg viewBox="0 0 12 12" width="8" height="8"><path d="M3 7.2V9H4.8M9 4.8V3H7.2M3.2 8.8L8.8 3.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="xc-shell" id="xc-shell">
+      <!-- Left Full-Height Floating Liquid Glass Sidebar (Xcode 26.6) -->
+      <aside class="xc-navigator" id="navigator-panel">
+        <div class="nav-top-bar">
+          <div class="nav-top-left">
+            <div class="glass-pill-group">
+              <button class="xc-icon-btn round" id="btn-toggle-nav" title="隐藏左侧导航栏 (Ctrl+0)"></button>
+              <button class="xc-icon-btn round" id="btn-build" title="编译工程 (Ctrl+B)"></button>
+              <button class="xc-icon-btn round" id="btn-clean" title="清理构建产物 (Ctrl+Shift+K)"></button>
+            </div>
+          </div>
+          <div class="nav-top-right">
+            <div class="glass-pill-group">
+              <button class="xc-icon-btn round stop-btn" id="btn-stop" title="停止编译/调试 (Ctrl+.)"></button>
+              <button class="xc-icon-btn round run-btn" id="btn-run" title="编译并运行 (Ctrl+R)"></button>
+            </div>
+          </div>
+        </div>
+
+      <div class="nav-tab-bar" id="nav-tab-bar">
+        <button class="nav-tab active" data-nav="project" title="项目导航 (Project Navigator)"></button>
+        <button class="nav-tab" data-nav="git" title="源码控制 (Source Control)"></button>
+        <button class="nav-tab" data-nav="find" title="全局搜索 (Find Navigator)"></button>
+        <button class="nav-tab" data-nav="issues" title="编译问题 (Issue Navigator)"><span class="nav-badge-count" id="nav-issue-count" style="display:none">0</span></button>
+        <button class="nav-tab" data-nav="debug" title="调试堆栈 (Debug Navigator)"></button>
+        <button class="nav-tab" data-nav="breakpoints" title="断点列表 (Breakpoint Navigator)"></button>
+        <button class="nav-tab" data-nav="reports" title="构建报告 (Report Navigator)"></button>
+        <button class="nav-tab" data-nav="profiler" title="性能分析 (Instruments / Profiler)"></button>
+      </div>
+
+      <div class="nav-body" id="nav-body"></div>
+
+      <div class="nav-footer">
+        <button class="xc-icon-btn round" id="btn-new-file" title="新建源码文件"></button>
+        <div class="nav-filter-wrap">
+          <span id="nav-filter-ico"></span>
+          <input class="nav-filter" id="nav-filter" placeholder="Filter" />
+          <button class="filter-clear-btn" id="btn-filter-clear" title="清空筛选"></button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Left Resizer -->
+    <div class="xc-sash-v" id="sash-nav" title="拖拽调整导航栏宽度"></div>
+
+    <!-- Right Workspace: Floating Unified Titlebar + Editor/Debug + Inspector -->
+    <div class="xc-workspace-right">
+      <header class="xc-titlebar">
+        <div class="tb-left">
+          <button class="xc-icon-btn round btn-reveal-nav" id="btn-reveal-nav" title="显示左侧导航栏 (Ctrl+0)"></button>
+          <div class="project-badge" id="project-badge" title="打开项目设置 (Project Editor)">
+            <span id="project-badge-ico"></span>
+            <span id="project-title">XCodeCross IDE</span>
+          </div>
+        </div>
+
+        <div class="tb-center">
+          <div class="xc-capsule" id="xc-capsule">
+            <button class="capsule-btn" id="btn-scheme-pick" title="切换 Scheme">
+              <span class="cap-ico" id="ico-scheme"></span>
+              <span class="cap-label" id="lbl-scheme">Scheme</span>
+            </button>
+            <span class="capsule-chev" id="ico-cap-chev"></span>
+            <button class="capsule-btn" id="btn-dest-pick" title="切换运行目标 / SDK">
+              <span class="cap-ico" id="ico-dest"></span>
+              <span class="cap-label" id="lbl-dest">Any iOS Device</span>
+            </button>
+            <button class="capsule-btn cfg-pill" id="btn-config-pick" title="切换构建配置">
+              <span id="lbl-config">Debug</span>
+            </button>
+            <span class="capsule-div"></span>
+            <div class="activity-status" id="activity-status">
+              <span class="status-dot" id="status-dot"></span>
+              <span id="status-text">Ready</span>
+              <span class="diag-pill err" id="pill-err" style="display:none" title="查看编译错误"></span>
+              <span class="diag-pill warn" id="pill-warn" style="display:none" title="查看编译警告"></span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tb-right">
+          <div class="glass-pill-group">
+            <button class="xc-icon-btn round" id="btn-open" title="打开工程 / 源码 / Profiler 文件"></button>
+            <button class="xc-icon-btn round" id="btn-theme" title="切换深色 / 浅色 XCodeCross 主题"></button>
+          </div>
+          <div class="glass-pill-group">
+            <button class="xc-icon-btn round active" id="btn-toggle-debug" title="切换底部 LLDB 调试区"></button>
+            <button class="xc-icon-btn round active" id="btn-toggle-insp" title="切换右侧检查器"></button>
+          </div>
+        </div>
+      </header>
+
+      <div class="xc-body-split">
+        <section class="xc-center">
+          <div class="xc-editor-card">
+            <div class="editor-tabs" id="editor-tabs"></div>
+            <div class="jump-bar">
+              <div class="jump-left">
+                <button class="jump-nav-btn" id="btn-nav-back" title="后退" disabled></button>
+                <button class="jump-nav-btn" id="btn-nav-fwd" title="前进" disabled></button>
+                <span id="jump-grid-ico" style="color:var(--text-muted);margin:0 2px;display:inline-flex"></span>
+                <div class="jump-crumbs" id="jump-crumbs"></div>
+              </div>
+              <div class="jump-actions">
+                <button class="jump-sym-btn" id="btn-jump-symbols" title="跳转至当前文件符号">
+                  <span id="lbl-jump-sym">No Symbol</span>
+                  <span id="ico-jump-chev"></span>
+                </button>
+                <button class="xc-icon-btn small" id="btn-plist-mode" style="display:none" title="切换 Plist 表格 / XML 源码"></button>
+                <button class="xc-icon-btn small" id="btn-save" title="保存当前文件 (Ctrl+S)"></button>
+                <button class="xc-icon-btn small active" id="btn-minimap" title="切换代码缩略图 (Minimap)"></button>
+              </div>
+            </div>
+            <div class="editor-stage">
+              <div id="monaco-host"></div>
+              <div class="alt-view" id="alt-view"></div>
+            </div>
+            <div class="editor-statusbar">
+              <span id="sb-left">XCodeCross Windows Native IDE</span>
+              <span id="sb-right">Line: 1 Col: 1 · UTF-8</span>
+            </div>
+          </div>
+
+          <div class="xc-sash-h" id="sash-debug" title="拖拽调整底部调试区高度"></div>
+
+          <!-- Bottom Debug & LLDB Glass Card -->
+          <div class="xc-debug-area" id="debug-area">
+            <div class="debug-bar">
+              <div class="debug-controls">
+                <button class="gpu-capture-btn" id="btn-gpu-capture" title="Metal GPU Trace / RDG 调试器（Windows 本地 .gputrace）" style="width:28px;height:24px;border-radius:6px;background:#007aff;border:1px solid rgba(255,255,255,0.22);color:#fff;display:inline-flex;align-items:center;justify-content:center;padding:0;cursor:default;margin-right:6px;flex:0 0 auto;">
+                  <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M9.2 5.2 10.5 3.4h3l1.3 1.8h3.4c1.3 0 2.3 1 2.3 2.3v9.6c0 1.3-1 2.3-2.3 2.3H5.8c-1.3 0-2.3-1-2.3-2.3V7.5c0-1.3 1-2.3 2.3-2.3h3.4zm2.8 4a4.2 4.2 0 1 0 0 8.4 4.2 4.2 0 0 0 0-8.4zm0 1.9a2.3 2.3 0 1 1 0 4.6 2.3 2.3 0 0 1 0-4.6z"/></svg>
+                </button>
+                <button class="dbg-mode-btn" id="btn-dbg-mode" title="切换 LLDB 调试后端">
+                  <span id="lbl-dbg-mode">Windows 本地 LLDB</span>
+                  <span id="ico-dbg-chev"></span>
+                </button>
+                <span class="dbg-sep"></span>
+                <button class="xc-icon-btn small run-btn" id="btn-dbg-start" title="启动 LLDB 调试会话 (F5)"></button>
+                <button class="xc-icon-btn small" id="btn-dbg-cont" title="继续运行 (Continue)"></button>
+                <button class="xc-icon-btn small" id="btn-dbg-pause" title="暂停 (Pause)"></button>
+                <button class="xc-icon-btn small" id="btn-dbg-over" title="单步跳过 (Step Over / F10)"></button>
+                <button class="xc-icon-btn small" id="btn-dbg-into" title="单步进入 (Step Into / F11)"></button>
+                <button class="xc-icon-btn small" id="btn-dbg-out" title="单步跳出 (Step Out)"></button>
+                <button class="xc-icon-btn small stop-btn" id="btn-dbg-stop" title="停止调试"></button>
+                <span class="dbg-status-pill" id="dbg-status-badge">LLDB: idle</span>
+              </div>
+              <div class="debug-controls">
+                <button class="xc-icon-btn small" id="btn-clear-console" title="清空调试输出"></button>
+              </div>
+            </div>
+            <div class="debug-panes">
+              <div class="debug-vars-pane" id="debug-vars-pane">
+                <div class="pane-subbar">
+                  <button class="subtab active" data-dpane="vars">Variables</button>
+                  <button class="subtab" data-dpane="frames">Call Stack</button>
+                  <button class="subtab" data-dpane="regs">Registers</button>
+                </div>
+                <div class="vars-list" id="vars-list">
+                  <div style="color:var(--text-muted);padding:8px">点击编辑器行号栏添加断点，随后启动 LLDB 调试会话。</div>
+                </div>
+              </div>
+              <div class="xc-sash-v" id="sash-dbg-vars"></div>
+              <div class="debug-console-pane">
+                <div class="pane-subbar">
+                  <span>Output / Interactive LLDB Console</span>
+                </div>
+                <div class="console-output" id="console-output"></div>
+                <div class="lldb-prompt">
+                  <span>(lldb)</span>
+                  <input id="lldb-input" placeholder="输入 LLDB 命令，如 bt / frame variable / p self / po ... 回车执行" />
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div class="xc-sash-v" id="sash-insp" title="拖拽调整右侧检查器宽度"></div>
+
+        <!-- Right Floating Liquid Glass Inspector Sheet -->
+        <aside class="xc-inspector" id="inspector-panel">
+          <div class="insp-tab-bar" id="insp-tab-bar">
+            <button class="nav-tab active" data-insp="file" title="文件检查器 (File Inspector)"></button>
+            <button class="nav-tab" data-insp="symbols" title="符号大纲 (Document Symbols)"></button>
+            <button class="nav-tab" data-insp="toolchain" title="XCodeCross 工具链状态"></button>
+          </div>
+          <div class="insp-body" id="insp-body"></div>
+        </aside>
+      </div>
+    </div>
+  </div>
+  </div> <!-- /.xc-app-frame -->
+
+  <!-- About / Shortcuts Info Glass Modal -->
+  <div class="modal-backdrop" id="info-modal">
+    <div class="modal-box compact" style="width:min(540px,92vw)">
+      <div class="modal-hdr">
+        <h3 id="info-modal-title">关于 XCodeCross IDE</h3>
+        <button class="xc-icon-btn round" id="btn-close-info"></button>
+      </div>
+      <div id="info-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- Open Project / Profiler Glass Modal -->
+  <div class="modal-backdrop" id="open-modal">
+    <div class="modal-box">
+      <div class="modal-hdr">
+        <h3 id="open-modal-title">打开工程 / 源码 / Profiler 文件</h3>
+        <button class="xc-icon-btn round" id="btn-close-open"></button>
+      </div>
+      <p style="margin:0 0 10px;color:var(--text-secondary);font-size:12px">
+        支持 <code>.xcodeproj</code>、<code>.xcworkspace</code>、<code>project.pbxproj</code>、源码文件，以及 <code>.trace</code> / <code>.gputrace</code> / <code>.ips</code> / <code>.crash</code> / <code>capture.json</code> / <code>perfetto.json</code> / <code>*.speedscope.json</code> / <code>time-profile.xml</code> / <code>.wpaProfile</code>。
+      </p>
+      <div style="display:flex;gap:8px;margin-bottom:16px">
+        <input class="text-input" id="open-path-input" placeholder="D:\XCodeCross\..." />
+        <button class="btn-primary" id="btn-do-open">打开</button>
+      </div>
+      <div class="insp-title">最近 / 内置工程</div>
+      <div id="recent-list"></div>
+    </div>
+  </div>
+
+  <!-- Reusable Glass Input Dialog (Replaces browser prompt()) -->
+  <div class="modal-backdrop" id="input-modal">
+    <div class="modal-box compact">
+      <div class="modal-hdr">
+        <h3 id="input-modal-title">输入</h3>
+        <button class="xc-icon-btn round" id="btn-close-input"></button>
+      </div>
+      <div id="input-modal-fields"></div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:14px">
+        <button class="btn-secondary" id="btn-input-cancel">取消</button>
+        <button class="btn-primary" id="btn-input-ok">确定</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="xc-toast" id="xc-toast"></div>
+
+  <script src="/vendor/monaco/vs/loader.js"></script>
+  <script src="/icons.js"></script>
+  <script src="/monaco-xcode.js"></script>
+  <script src="/app.js"></script>
+  <script src="/ide-pro.js"></script>
+  <script src="/dest-picker.js"></script>
+  <script src="/gpu-rdg-view.js"></script>
+  <script src="/macos-controls.js"></script>
+</body>
+</html>

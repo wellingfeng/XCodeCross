@@ -4,7 +4,9 @@
 
 > **17 款独立游戏与官方工程实机画廊（一游一图零重复）**：**原生 Metal × 1 + Unity 2022 × 6 + UE 5.5.1 × 6 + UE 4.27.2 × 4**，均在纯 Windows 环境交叉编译、打包并经 `rcodesign` 签名，部署至 Apple M4 Mac mini（iOS 26.5 Simulator / macOS 原生 arm64）实跑，本机 TigerVNC 实拍（[查看 17 款明细](#实测游戏明细)）。
 
-纯原生 Windows 通用 Xcode 交叉编译与 Apple 产物交付架构，支持 **iOS `.app`/`.ipa`**、**iOS Simulator `.ipa`**、**macOS Universal `arm64+x86_64` `.app`/`.dmg` + Hardened Runtime + 公证**，以及 **Windows 本机 USB 真机 LLDB 源码级断点调试**。
+纯原生 Windows 通用 Xcode 交叉编译与 Apple 产物交付架构，支持 **iOS `.app`/`.ipa`**、**iOS Simulator `.ipa`**、**macOS Universal `arm64+x86_64` `.app`/`.dmg` + Hardened Runtime + 公证**，以及 **Windows 本机 USB 真机 LLDB 源码级断点调试**。 近期新增 **XCodeCross IDE 桌面开发环境**、**Metal GPU 抓帧解析 / RDG 依赖图 / TBDR 洞察 / 实时 GPU 计数器**、**模拟器工作台 CLI（`xcross sim`）**、**Instruments 模板与硬件计数器采集** 和 **NSIS 一键安装包与 GitHub Actions 自动发布**。
+
+**Windows 安装包下载**：[GitHub Releases](https://github.com/wellingfeng/XCodeCross/releases) 直接获取 NSIS 安装程序，默认安装到 `%LOCALAPPDATA%\Programs\XCodeCross`，免管理员权限自动完成文件关联、右键菜单、`xcross://` 协议、用户 `PATH` 与快捷方式注册。
 
 ---
 
@@ -14,6 +16,129 @@
 - **Xcode 升级零改源码**：通过 `profiles/xcode-<ver>/profile.json` 数据包隔离 SDK / `darwin-rt` / `DTXcode*` 元数据，通过 `rules/apple-flags.json` 外置 Apple 私有编译链接参数策略，配合 5 样本 Canary 自动门禁一键验收新版本 Xcode。
 - **纯原生 Windows 交付闭环**：零 WSL2 / 零管理员权限 NTFS Hardlink+Junction SDK 物化；内置零依赖 Rust `xcross-lipo` 合成 Fat/Universal Mach-O 与 Fat `.a`；内置纯 Python HFS+ / Apple UDIF UDZO `.dmg` 与 `.icns` 生成；`rcodesign` 嵌套签名 + Hardened Runtime + Apple Notary API 公证装订。
 - **Windows 本机 USB 真机源码级断点调试**：无需登录 Mac 上的 Xcode，用本机 LLDB 经 USB 直接附加或挂起启动 iPhone 上的 App，命中 C++/ObjC 源码断点、查看调用栈与局部变量后分离恢复运行。支持 IPA + dSYM 直接调试、原生 Xcode 工程一键构建 dSYM 调试，以及 UE 包体替换主程序（`debug stage`）调试。
+- **XCodeCross IDE（Windows 桌面开发环境）**：内嵌离线 Monaco + `clangd` LSP + Rust/WebView2 桌面宿主，支持 ObjC/C/C++/Metal 补全、悬停、跳转、诊断、格式化与跨文件重命名，Build Settings / Build Phases / Info.plist 可视化编辑并回写工程，交叉编译 Build/Clean/Run、LLDB 图形化断点调试、Git 操作、`clang-tidy` 静态分析、AppIcon 生成，以及 `.ips` 崩溃栈符号化与性能数据查看。
+- **USB 真机设备管理与签名闭环**：自动识别 USB 连接的 iPhone/iPad（型号、系统版本、UDID）并设为 Run Destination，支持 USB 截屏与设备准备；签名支持免费 Apple ID（`plumesign`，交互式 2FA / 短信验证码、设备 UDID 注册、7 天证书管理与续签）或自备 P12 + 描述文件（自动重编码 OpenSSL 3 AES P12 为 `rcodesign` 兼容的 3DES/SHA1）。
+- **Metal GPU 抓帧解析、RDG 与实时 GPU 计数器**：纯 Python 在 Windows 离线解析 `.gputrace` 目录或 `.zip`，生成统一帧图 IR `xc_rdg_v1`、拓扑分层 RDG 依赖图、TBDR 带宽拆解、优化洞察与真实 RT 纹理预览；实时 GPU 面板支持本机 Windows GPU（NVML + PDH，含按进程占用）和 USB iPhone/iPad `DTGPUService` APS 硬件计数器。
+- **远端模拟器工作台 CLI（`xcross sim`）**：独立于 IDE 本地后端，通过 SSH 隧道连接 Mac 上的原生 Objective-C 守护进程 `XCrossSimAgent`，提供 39 个子命令覆盖装机、启动、IOSurface 截图与黑屏检测、触控/中文输入/硬件按键、Accessibility 树与按 label 点击、日志/崩溃/录屏、定位/推送/Face ID/权限模拟、`xctrace` 采样等；受保护 UDID 在连接隧道前硬拦截。
+- **Instruments 模板预设与硬件计数器**：`xcross instruments record` 内置 13 套模板预设（`--template`），支持 `DTGPUService` GPU 硬件计数器（`--gpu-counters`）、CPU PMU 计数与 Recount（`--cpu-counters` / `--cpu-counter-mode`）以及硬件 PMI 中断采样（`--cpu-pmi`），动态读取设备 `kpepDatabase` 与 `GPUConfigurationVariables`，缺失硬件计数保持空值不伪造。
+- **NSIS 一键安装包与系统关联**：`Register-XCodeCross.bat` 在 HKCU 注册源码/工程/崩溃扩展名、`.xcodeproj` 等目录包右键菜单与 `xcross://` 协议（免管理员权限、可逆卸载）；NSIS 安装包内置独立 Python 3.10 运行时并自动配置 `PATH`，GitHub Actions 自动构建并执行安装/验证/卸载端到端测试。
+
+## XCodeCross IDE（Windows 桌面集成开发环境）
+
+XCodeCross IDE 是随仓库提供的 Windows 桌面 IDE（前端 `tools/xcross-ide/ui/`，本地后端 `tools/xcross-ide/server.py`，Rust/WebView2 桌面宿主 `tools/xcross-ide/host/`）。它直接复用 XCodeCross 的 AST BuildPlan 交叉编译链与本机 LLVM 工具链（`clangd`、`clang-format`、`clang-tidy`、`lldb`），Monaco 编辑器已离线内嵌在 `tools/xcross-ide/ui/vendor/monaco/` 中，无需联网加载前端依赖。
+
+![XCodeCross IDE 工作区：工程导航、Metal 代码编辑与 clangd 悬停、真机目标与 Inspector](docs/images/ide-workspace.png)
+
+上图是 IDE 直接打开 Apple Deferred Lighting 工程的真实运行界面：左侧 Project Navigator 按工程分组列出源码与资源；中间 Monaco 打开 Metal 渲染代码并触发 `clangd` 悬停类型提示（卡片显示 `field _GBufferPipelineState`、`Type: __strong id` 等真实语义信息），编辑器带语义级高亮；顶部 Scheme 为 `iOS - DeferredLighting`、Run Destination 为 USB 连接的 iPad 真机，底部状态栏显示 `clangd: 就绪`，右侧为当前选中项 Inspector。
+
+### 启动与文件关联
+
+源码环境先用 `.\scripts\build-driver.ps1` 构建驱动，并在 `tools/xcross-ide/host/` 执行 `cargo build --release --locked` 编译桌面宿主；或者直接使用 Releases 里的 NSIS 安装包（已内置 `xcross-ide-host.exe` 与独立 Python 3.10 运行时）。
+
+```powershell
+# 启动桌面 IDE（默认端口 18765，可用 --port 覆盖）
+.\bin\xcross-ide.cmd
+
+# 直接打开 Xcode 工程、源码文件、崩溃报告或性能数据
+.\bin\xcross-ide.cmd D:\path\to\YourApp.xcodeproj
+.\bin\xcross-ide.cmd D:\path\to\crash.ips
+
+# 只启动本地服务不弹桌面窗口 / 改用 Edge App 窗口代替原生 WebView2 宿主
+.\bin\xcross-ide.cmd --no-browser --port 18801
+.\bin\xcross-ide.cmd --edge
+```
+
+在源码仓库根目录运行 `.\Register-XCodeCross.bat` 即可注册 Windows 文件关联（NSIS 安装时会自动执行 `Register-XCodeCross.bat /quiet`）：
+
+- 双击打开：`.pbxproj`、`.xcscheme`、`.xcconfig`、`.plist`、`.entitlements`、`.metal`、`.m`、`.mm`、`.swift`、`.ips`、`.crash`、`.wpaProfile`、`.ktrace`、`.speedscope` 等。
+- 目录包右键 **Open in XCodeCross IDE**：`.xcodeproj`、`.xcworkspace`、`.xcassets`、`.dSYM`、`.trace`、`.gputrace`、`.xcresult`、`.xcframework`；普通目录及目录空白处右键提供 **Open Folder in XCodeCross IDE**。
+- 同时注册 `xcross://` 协议与右键「打开方式」。所有键值写在 `HKCU\Software\Classes` 下，不需要管理员权限；卸载运行 `scripts\unregister-xcross-associations.bat`。
+
+### 核心能力
+
+- **代码编辑与 `clangd` LSP**：代码补全、悬停文档、定义/声明/引用跳转、实时诊断与 Quick Fix、参数提示、`clang-format` 格式化、跨文件 Rename、符号/文件快速搜索与分栏编辑；文件读写保留原有 CRLF/LF 行尾（`/api/ext/lsp/*`）。
+- **工程可视化配置**：读取并修改 Build Settings、添加/移除源文件、增删 Shell Script Build Phase、编辑 `Info.plist` 并写回 `project.pbxproj`（`/api/ext/project/*`）；顶部 Scheme 与 Run Destination 支持切换 SDK 和已连接的 USB 真机。
+- **交叉编译 Build / Clean / Run**：在本机调用 XCodeCross 构建链执行 Build / Clean / Rebuild / Run，实时回显构建日志并支持诊断跳转，产物可部署到 USB iOS 真机。
+- **LLDB 图形化调试**：源码断点、条件断点、断点启停，单步 Over / Into / Out、继续、暂停，调用栈、变量树展开（`/api/ext/debug/expand`）、Watch 与表达式求值（`/api/ext/debug/eval`，支持 `p` / `po`）。
+- **Git、静态分析与资源工具**：`git status` / `diff` / `stage` / `unstage` / `discard` / `commit` / 分支列表与切换（`/api/ext/git/*`）、`clang-tidy` 静态分析（`/api/ext/analyze`）与 AppIcon 多尺寸图标生成（`/api/ext/appicon`）。
+- **Xcode 同输入对照验证**：围绕工程概览、LSP 编辑、LLDB 调试、工程配置等 30 个场景与 Mac Xcode 26.6（Apple M4）做过同输入对照，已保存的对照记录中 30 项均为 `PASS_EQUIV`。
+- **当前运行模式**：`server.py` 默认运行在纯 Windows 本地模式，不连接远端 Mac 模拟器（`/api/sim/*` 返回 HTTP 410 或 `disabled: true`，Run Destination 聚焦交叉编译目标与 USB 真机）。控制 Mac 上的 iOS 模拟器请使用下文独立的 `xcross sim` CLI。
+
+### 崩溃栈符号化与性能数据查看
+
+IDE 可扫描本地 `.ips` / `.crash` 崩溃报告，也可直接拖入或双击打开单个报告。符号化链路使用本机 `llvm-symbolizer`，结合崩溃报告内的镜像基址/`imageOffset`、可选的 `.dSYM`/二进制/符号目录（`symbol_paths`）以及工程源码索引还原调用栈，并统计已符号化帧数与源码行还原帧数。
+
+![IDE 崩溃报告符号化：异常信息、关键元数据与崩溃线程调用栈](docs/images/ide-crash-symbolication.png)
+
+上图是一份 Unity iOS 崩溃报告 `u3d02_crash.ips` 的实际解析结果：顶部给出异常类型/终止原因与 `BUNDLE_ID` 等元数据卡片，下方按帧号列出模块、符号与偏移，完整调用链从 `MTLDebugValidateMTLPixelFormat` 像素格式校验断言一路追到 Unity 纹理上传入口，可以直接判断崩溃落在 Metal 像素格式参数校验阶段。
+
+除 `.ips` / `.crash` 外，性能面板（`profiler_parser.py`）还支持直接解析 Instruments 录制目录（含 `capture.json` / `report.html` / CSV）、`capture.json`、`perfetto.json`、`*.speedscope.json`、`time-profile.xml`、`cpu.folded`；当录制目录带有 `report.html` 时可直接在 IDE 内嵌查看完整报告。
+
+## USB 真机设备管理与签名配置
+
+在 IDE 的设备弹窗中会自动枚举通过 USB 连接的 iPhone/iPad，显示设备名称、型号标识、iOS 版本与 UDID，支持一键设为当前 Run Destination、执行设备准备或发起 USB 截屏。签名区支持两条路线：使用 `plumesign` 通过免费/付费 Apple ID 登录签名（支持设备 2FA 与短信验证码、会话缓存与 7 天证书管理），或选择本地 P12 证书 + `.mobileprovision` 描述文件签名；遇到 OpenSSL 3 生成的 AES 加密 P12 时，会自动调用 OpenSSL 重编码为 `rcodesign` 0.29 可读取的传统 3DES/SHA1 格式。
+
+![USB 真机设备面板与 iOS 签名配置](docs/images/ide-devices-signing.png)
+
+## Metal GPU 抓帧解析、RDG 与实时 GPU 计数器
+
+### 离线 `.gputrace` 解析与 RDG 依赖图
+
+IDE 内置纯 Python 的 `.gputrace` 离线解析器（`tools/xcross-ide/gputrace_parser.py`），在 Windows 上不需要 macOS 或 Xcode 即可直接解析 `.gputrace` 目录或 `.gputrace.zip`：解码 Apple `cidx` 索引与 `store0` zlib 对象池，按紧凑类型签名还原 `MTSP` 命令流与资源绑定，命令映射规则外置在 [`rules/gputrace-mtsp.json`](rules/gputrace-mtsp.json)。解析结果统一收敛为帧图 IR `xc_rdg_v1`（编码器节点、依赖边、附件与像素格式、资源绑定与 RT 缩略图），无需额外 sidecar JSON 即可从 MTSP 原始流重建帧图。
+
+把 `.gputrace` 或 `.zip` 交给 IDE 打开后，RDG 窗口提供 RDG 依赖图、绑定资源与 RT 预览、TBDR 洞察等视图；依赖图支持缩放、平移与自动分层布局切换，点击左侧列表或节点即可在右侧查看详情。
+
+![Metal RDG 依赖图：拓扑分层、RAW 依赖边、节点 RT 缩略图与右侧 TBDR 洞察](docs/images/gpu-rdg-dependencies.png)
+
+上图由基准工程 `metalrdgbench` 的 `.gputrace` 离线解析生成：图中按数据依赖把各 Render/Compute Pass 分层排布，节点卡片内直接嵌入该 Pass 的真实 RenderTarget 缩略图，边上标注 `RAW` 等依赖类型；右侧面板同步给出 TBDR 带宽占用与可优化的 store/load 建议（点击洞察条目可定位对应 Pass）。
+
+### 绑定资源与 RT 纹理预览
+
+`绑定资源 & RT` 视图把选中 Pass 的纹理/缓冲绑定槽位、资源名、像素格式与尺寸列成表，同时从抓帧里直接解码出附件纹理的真实像素预览。
+
+![绑定资源表与离线解码的真实 RT 纹理预览（HDRColor、Normal、Depth、ShadowMap）](docs/images/gpu-rdg-resources.png)
+
+上图是延迟渲染帧（Deferred Lighting `.gputrace`）的实际解析结果：左侧列出该 Pass 的颜色/深度附件绑定与像素格式明细，右侧直接展示从抓帧二进制里离线解码出的 `HDRColor`、`Normal`、`Depth`、`ShadowMap` 四张渲染目标缩略图，不需要在设备上重跑 App 就能看到中间渲染结果。
+
+### 实时 GPU 计数器（本机 Windows GPU / USB iPhone·iPad）
+
+实时 GPU 面板（`gpu_bandwidth_live.py`）提供两种真实硬件采集源，硬件测得的指标标记 `hwMeasured: true`，设备不支持的计数器保持 `None` 而不填假值：
+
+- **本机 Windows GPU（`windows`）**：通过 `nvidia-smi` 流式 NVML 读数与 Windows PDH（`typeperf` 流式 GPU Engine / GPU Process Memory / GPU Adapter Memory 计数器）采集 GPU 核心、3D/Copy/Video 引擎占用、显存、功耗、温度和频率，以及按进程 GPU 占用与显存明细。
+- **USB iPhone / iPad（`usb`）**：通过 `DTGPUService` 从 USB 直连的 iPhone/iPad 拉取 Apple Silicon GPU APS USC 硬件计数器流。
+
+![实时 GPU 计数器面板：NVIDIA 显卡指标卡、实时曲线与底部明细表](docs/images/gpu-live-counters.png)
+
+上图是本机 NVIDIA GPU 实时采样截图：顶部 8 张指标卡与中部多条实时曲线分别显示核心利用率、显存占用、功耗、温度与频率变化，底部明细表给出当前进程的显存占用与 PDH 计数读数。
+
+## 远端模拟器工作台 CLI（xcross sim）
+
+IDE 本地后端保持纯 Windows 模式，控制远端 Mac 模拟器统一走独立的 `xcross sim` CLI（`tools/xcross-cli/xcross_sim_cli.py`）。它通过 SSH 隧道调用 Mac 侧原生 Objective-C 守护进程 `XCrossSimAgent`（源码位于 `tools/xcross-sim-agent/`，由 `deploy_agent.py` 自动编译部署），共 39 个业务子命令，支持在末尾加 `--json` 输出结构化结果。列表中标记为受保护的模拟器 UDID 会在触碰 SSH 隧道前直接拒绝执行。
+
+```powershell
+$xc = '.\bin\xcross.cmd'
+
+# 部署/启动 Mac 端 Agent 与 SSH 隧道（--no-deploy 可禁止自动部署）
+& $xc sim ensure --deploy-if-missing --json
+& $xc sim devices --json
+
+# 指定模拟器 UDID 做装机、启动、截图与黑屏检测
+& $xc sim boot -u <SIM_UDID> --json
+& $xc sim install -u <SIM_UDID> D:\out\MyApp.ipa --json
+& $xc sim launch -u <SIM_UDID> com.example.app --json
+& $xc sim screenshot -u <SIM_UDID> --out D:\out\shot.png --fail-on-black --json
+
+# 触控、中文输入、UI 树与按 Accessibility label 点击
+& $xc sim tap -u <SIM_UDID> --x 0.5 --y 0.8 --json
+& $xc sim type -u <SIM_UDID> "你好世界" --json
+& $xc sim tap-label -u <SIM_UDID> "登录" --json
+& $xc sim ui-tree -u <SIM_UDID> --json
+
+# 日志、崩溃、录屏、推送/定位/Face ID 与性能采样（完整列表见 --help）
+& $xc sim --help
+& $xc sim logs --help
+& $xc sim profile --help
+```
 
 ---
 
@@ -97,6 +222,23 @@ $cfg = '.\examples\ios-native.json'
 
 用浏览器打开输出目录的 `report.html`，或在 Windows Performance Analyzer、Perfetto、Speedscope 中分析。没有符号时加 `--counters-only`。VM 快照、泄漏扫描、堆分配、逐帧 HUD 和 Metal 文件操作见[Windows 性能采集指南](docs/windows-ios-instruments.md)。
 
+除单次自由组合参数外，`record` 还支持按 Xcode Instruments 模板一键开启对应功能分类（`--template`，共 13 套）：`activity-monitor`、`all`、`animation-hitches`、`cpu-counters`、`cpu-profiler`、`game-performance`、`gpu-counters`、`hangs`、`metal-system-trace`、`network`、`power-profiler`、`system-trace`、`time-profiler`。
+
+硬件级 GPU / CPU 计数器采集示例：
+
+```powershell
+# GPU：DTGPUService 硬件元数据、原始计数器与 13 类 Instruments 派生指标（G13..G20+ 及传统 RDE GPU）
+.\bin\xcross.cmd instruments record --config .\examples\app.local.json --gpu-counters --gpu-profile auto --seconds 15
+
+# CPU PMU：IPC / CPI / Cache / Recount（无需 --binary/--dsym，支持整机或 --pid 单进程）
+.\bin\xcross.cmd instruments record --config .\examples\app.local.json --cpu-counters --cpu-counter-mode bottlenecks --seconds 15
+
+# 硬件 PMI 中断采样：按周期触发性能中断做调用栈采样
+.\bin\xcross.cmd instruments record --config .\examples\app.local.json --cpu-pmi 1000000 --seconds 15
+```
+
+GPU 配置可按设备 `GPUConfigurationVariables` 动态适配；CPU 事件与 Recount 模式按当前设备 `kpepDatabase` 与 `allAnalysisModes` 动态读取，硬件不支持的计数项保留为空值。更多参数见 `python tools/xcross-deploy/xcross_device/instruments/__init__.py` 或 `docs/windows-ios-instruments.md`。
+
 ## 实测游戏明细
 
 | # | 工程（一游一图零重复） | 引擎 / 渲染管线 | Windows 交叉编译与打包链路 | 运行平台与实机验收 |
@@ -124,33 +266,23 @@ $cfg = '.\examples\ios-native.json'
 ¹ Deferred Lighting 的 Objective-C 编译、双架构链接、Universal Mach-O 合成、`.app` 组装与签名由 XCodeCross 在 Windows 完成；Apple 闭源容器资源（`.metallib`、`Assets.car`、`.storyboardc`）由 Mac 原生 `metal`/`actool`/`ibtool` 预编译后随包打入。为此 XCodeCross 通用前端新增了 `metal_library` target 类型识别、工程头文件目录自动搜索与 `CLANG_ENABLE_MODULES`（`-fmodules`）支持，无示例特判。
 ² ActionRogueLike 原 `TestLevel` 为灰盒教学关，图中为其原生 Gideon 角色、法术投射物、宝箱与火盆资产在隔离副本中搭建的特效展示场景（部分小兵使用金属替代材质），本地原工程未改动。画廊生成脚本见 [`scripts/build_readme_showcase.py`](scripts/build_readme_showcase.py)。
 
-### 本轮新增 TigerVNC 实拍原图
-
-<p align="center">
-  <img src="docs/images/apple-deferred-lighting-temple.png" alt="Apple Deferred Lighting macOS Universal 实跑" width="49%" />
-  <img src="docs/images/unity-3d-game-kit-ruins.png" alt="Unity 3D Game Kit iOS Simulator 实跑" width="49%" />
-</p>
-<p align="center">
-  <img src="docs/images/unity-boss-room-dungeon.png" alt="Unity Boss Room iOS Simulator 地牢战斗" width="49%" />
-  <img src="docs/images/ue5-actionroguelike-combat.png" alt="UE5 ActionRogueLike 法术战斗实机" width="49%" />
-</p>
-<p align="center">
-  <img src="docs/images/ue5-content-examples-showroom.png" alt="UE5 Content Examples 材质展厅" width="49%" />
-</p>
-
 ---
-
 ## 目录结构
 
 | 路径 | 分层 | 职责 |
 | :--- | :--- | :--- |
 | `profiles/` | 版本化资产层 (Data-Only) | `active.json` 与 `xcode-<ver>/{profile.json, iPhoneOS.sdk, iPhoneSimulator.sdk, MacOSX.sdk, darwin-rt/}`，多版本并存秒切 |
 | `rules/apple-flags.json` | 外置策略层 | Apple Clang/ld64 私有 Flag 剥离/改写/平台附加规则（改配置不重编 Rust） |
+| `rules/gputrace-mtsp.json` | GPU 抓帧规则层 | `.gputrace` MTSP 命令枚举、类型签名与资源语义映射（外置规则不改解析器代码） |
 | `toolchain/` | 纯净上游工具层 | 原生 Windows `LLVM 21.1.8`（零写入污染）与 `rcodesign 0.29.0` |
 | `bin/` | 稳定核心驱动 | 多入口 Rust 驱动：`xcross-{driver,cc,cxx,ld,ar,libtool,lipo,strip,nm,objdump,readobj}.exe` |
 | `tools/xcross_core/` | 共享核心库 | 统一版本化 `XcodeProfile` 解析器 |
 | `tools/sdk-extractor/` | 资产提取器 | `pull-mac` / `extract-xip` / `extract-tar` / `create-profile` / `list-profiles` / `use-profile` / `verify` |
 | `tools/xcross-cli/` | 统一 AI-First 门面 | `xcross.py` + `bin/xcross.cmd`，统一编排编译、打包、签名、安装、调试和更新 |
+| `tools/xcross-cli/xcross_sim_cli.py` | 模拟器工作台 CLI | `xcross sim` 39 个子命令：SSH 隧道 + Mac `XCrossSimAgent` 远程控制与受保护 UDID 拦截 |
+| `tools/xcross-ide/` | 桌面 IDE 与 GPU 分析 | Monaco + `clangd` + LLDB 前端/后端、Rust WebView2 宿主、`.ips` 符号化、`.gputrace` RDG/TBDR 解析与实时 GPU 计数器 |
+| `tools/xcross-sim-agent/` | Mac 模拟器守护进程 | Objective-C `XCrossSimAgent`（HID/Accessibility/IOSurface 抓屏/日志/性能工具）与部署脚本 |
+| `installer/`、`.github/workflows/` | 安装包与 CI | NSIS 脚本、隔离 Python 3.10 运行时组装、端到端安装验证与 GitHub Actions 自动打包发布 |
 | `.agents/skills/` | AI Skill 套件 | 6 个模块化 Skill（`xcodecross`、`xcodecross-build`、`xcodecross-pack`、`xcodecross-sign`、`xcodecross-install`、`xcodecross-update`），通过 `scripts/install_skills.py` 跨 Agent 零复制挂载 |
 | `tools/xcross-proj/` | 通用 Xcode 前端 | `openstep_plist.py` + `xcconfig.py` + `pbxproj_loader.py` → `BuildPlan IR` → `build_executor.py` (`build.ninja` + 并行增量 DAG) |
 | `tools/xcross-xcodebuild/` | 统一编译入口 | 通用 `xcodebuild` 兼容驱动（`-project`/`-workspace`/`-scheme`/`-target`/`-sdk`/`-arch`/`KEY=VALUE`） |
@@ -222,5 +354,74 @@ python .\tools\sdk-extractor\xcross_sdk_extract.py list-profiles
 ```powershell
 python .\scripts\install_skills.py install
 python .\scripts\install_skills.py status --json
+```
+
+## Windows 安装程序（NSIS）与 GitHub Actions
+
+直接到 **[GitHub Releases](https://github.com/wellingfeng/XCodeCross/releases)** 下载最新安装包；仓库同时提供打包工作流（`.github/workflows/build-installer.yml`）与本地构建脚本（`installer/build_installer.py`）。安装包内容包含：
+- Rust 原生工具链入口：`xcross-driver`（含 `cc`/`cxx`/`ld`/`lipo` 等 11 个入口）、`xcross-device`、IDE 桌面宿主 `xcross-ide-host.exe`。
+- LLVM 21.1.8（clang / lld / lldb 等）、rcodesign 0.29.0、plumesign、7-Zip。
+- 内置隔离 Python 3.10 运行时（`runtime/python`），预装 `pymobiledevice3`、`pykdebugparser`、`paramiko`、`cryptography`、`pillow`、`pywin32`，并接入 LLVM 的 Python 3.10 `lldb` 绑定；`bin\xcross.cmd` 与 `bin\xcross-ide.cmd` 默认优先使用它。
+- 可选打包 Apple SDK：在 macOS runner 上由 `installer/scripts/export_macos_sdks.py` 导出 `iPhoneOS` / `iPhoneSimulator` / `MacOSX` SDK 与 darwin compiler-rt，安装时物化 NTFS 硬链接/Junction 并生成激活的 `profiles/xcode-<ver>`。
+
+安装程序特性：
+- 默认安装到 `%LOCALAPPDATA%\Programs\XCodeCross`（无需管理员权限）。
+- 安装时自动执行 `Register-XCodeCross.bat /quiet`，完成 HKCU 文件关联、资源管理器右键菜单、`xcross://` 协议注册；同时写入用户 `PATH`（`bin`、`toolchain\llvm\bin`、`runtime\python`），并创建桌面与开始菜单快捷方式。
+- 卸载程序自动停止安装目录下的后台进程，调用注销脚本还原关联、清理用户 `PATH` 与已挂载的 Skills，并删除程序文件；可选保留 SDK（`/KEEP-SDKS`）。
+
+### 1. 触发 GitHub Actions
+
+每次运行都会先过 `preflight`（`--strict-git-tracked` 检查必需源码已被 Git 跟踪 + 安装器单测），再在 `windows-latest` 上下载并校验 LLVM / rcodesign / plumesign 官方哈希、编译 3 个 Rust 组件、组装内嵌 Python 3.10 与依赖 wheel、生成 NSIS 安装包，最后运行 `verify_installer.py` 做真实静默安装、注册表与 PATH 检查、工具链冒烟、IDE `/api/health` 检查、静默卸载与注册表快照还原。
+
+产物始终上传到 workflow Artifacts（`XCodeCross-Windows-x64-Installer`，含 `.exe`、`.sha256`、`build-manifest.json`），并按触发方式决定是否发布 Release：
+
+- **手动运行**（Actions → `Build Windows Installer` → `Run workflow`）：
+  - `include_sdk`（默认 `true`，**公开仓库手动发布建议显式设为 `false`**）：为 `false` 时跳过 macOS job，直接产出核心包（无 Apple SDK 再分发顾虑）。
+  - `publish_release`（设 `true` 才会发布到 GitHub Release）与 `release_tag`（如 `v0.1.0`）：手动发布时安装包版本号优先取 `release_tag` 去掉前导 `v`，留空则取 `v<版本>`；tag 指向触发时的提交。
+  - `prerelease`（默认 `false`）：为 `true` 时把手动创建的 Release 标为 Pre-release。
+  - `macos_runner`（默认 `macos-latest`）与 `xcode_path`（默认 `/Applications/Xcode.app`）：仅在 `include_sdk=true` 时生效。
+  - `llvm_version`（默认 `21.1.8`）与 `llvm_sha256`：修改 LLVM 版本时必须同步修改 SHA256。
+- **推送 tag**（`v*`）：`push` 标签事件默认走 `include_sdk=true` 路径（在 macOS runner 导出 Apple SDK 后连同 SDK 一起打包），并自动创建/更新对应 tag 的 Release。公开仓库注意 Apple SDK 分发条款；对外发布建议使用上面的手动 `include_sdk=false` 核心包方式。
+
+**不内置 SDK 的核心包安装后如何配置 SDK**：安装包自带完整交叉编译工具链、签名工具与运行时，但没有 Apple 闭源 SDK。在本机从 Mac 拉取或用 `.xip` 提取 SDK 后即可交叉编译 iOS/macOS 目标：
+
+```powershell
+# 方式一：从局域网 Mac 拉取指定 Xcode 版本并生成 Profile
+xcross xcode pull --host <Mac主机> --xcode-path /Applications/Xcode.app --profile-name xcode-<版本> --activate
+# 方式二：本地离线解包 Xcode.xip 并直接激活
+xcross xcode extract-xip --xip D:\Xcode.xip --profile-name xcode-<版本> --activate
+
+xcross xcode list
+xcross xcode use --name xcode-<版本>
+xcross doctor --json
+```
+
+### 2. 命令行静默安装与卸载
+
+```powershell
+# 默认路径静默安装（自动注册关联与 PATH）
+.\XCodeCross-<版本>-windows-x64-setup.exe /S
+
+# 自定义目录静默安装：/D= 必须是最后一个参数且不要加引号
+.\XCodeCross-<版本>-windows-x64-setup.exe /S /D=D:\Tools\XCodeCross
+
+# 静默卸载（同时清理 SDK）；加 /KEEP-SDKS 则保留 SDK
+& "$env:LOCALAPPDATA\Programs\XCodeCross\uninstall.exe" /S
+```
+
+### 3. 本地构建与端到端验证
+
+```powershell
+# 本机工具链模式（复用 toolchain/ 下的 LLVM、rcodesign、plumesign，离线 wheel 目录可选）
+python installer/build_installer.py --toolchain-mode local --include-sdk --sdk-export-dir <SDK导出目录> --version 0.1.0
+
+# 纯本机工具链 + 不内置 SDK 的核心包
+python installer/build_installer.py --toolchain-mode local --no-include-sdk --version 0.1.0-local
+
+# 端到端安装验证（安装到带空格临时目录、校验自动注册与编译冒烟、静默卸载并还原本机 HKCU/PATH 快照）
+python installer/verify_installer.py --installer dist/installer/XCodeCross-0.1.0-windows-x64-setup.exe --expect-sdk
+
+# 单元测试
+python -m unittest discover -s tests -p "test_installer.py" -v
 ```
 

@@ -1,0 +1,22 @@
+[package]
+name = "xcross-ide-host"
+version = "0.2.0"
+edition = "2021"
+
+[dependencies]
+tao = "0.38.0"
+wry = { version = "0.58.2", features = ["devtools"] }
+ico = "0.6.0"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_UI_Controls",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true

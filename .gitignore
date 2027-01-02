@@ -176,5 +176,7 @@ htmlcov/
 Thumbs.db
 Desktop.ini
 
-# Local iPhone recordings can contain app symbols and source paths.
+# Local iPhone recordings & IDE host build/WebView2 profile caches
 xcross-runs/
+tools/xcross-ide/bin/
+*.WebView2/

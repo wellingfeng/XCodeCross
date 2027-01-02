@@ -2,5 +2,11 @@
 setlocal
 set "PYTHONUTF8=1"
 for %%I in ("%~dp0..") do set "XCROSS_ROOT=%%~fI"
-python "%XCROSS_ROOT%\tools\xcross-cli\xcross.py" %*
+set "PATH=%XCROSS_ROOT%\bin;%XCROSS_ROOT%\runtime\python;%XCROSS_ROOT%\toolchain\llvm\bin;%XCROSS_ROOT%\toolchain\7zip;%PATH%"
+set "PYTHONPATH=%XCROSS_ROOT%\toolchain\llvm\lib\site-packages;%PYTHONPATH%"
+if exist "%XCROSS_ROOT%\runtime\python\python.exe" (
+    "%XCROSS_ROOT%\runtime\python\python.exe" -X utf8 "%XCROSS_ROOT%\tools\xcross-cli\xcross.py" %*
+) else (
+    python -X utf8 "%XCROSS_ROOT%\tools\xcross-cli\xcross.py" %*
+)
 exit /b %ERRORLEVEL%

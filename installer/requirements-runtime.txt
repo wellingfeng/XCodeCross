@@ -1,0 +1,6 @@
+pymobiledevice3==11.84.0
+pillow>=10.0
+paramiko>=3.4
+cryptography>=43.0
+pykdebugparser>=1.10.2
+pywin32; platform_system == "Windows"
