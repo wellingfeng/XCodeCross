@@ -187,6 +187,14 @@ class ToolLookupTests(unittest.TestCase):
             self.assertFalse(pip_scripts.exists())
             self.assertFalse((sp / "__pycache__").exists())
 
+    def test_nsis_core_creates_profiles_dir_without_sdk(self):
+        nsi = (ROOT / "installer" / "xcodecross.nsi").read_text(encoding="utf-8")
+        start = nsi.index('Section "-Core" SecCore')
+        end = nsi.index("SectionEnd", start)
+        body = nsi[start:end]
+        self.assertIn('CreateDirectory "$INSTDIR\\profiles"', body)
+        self.assertLess(body.index("core-7z-extract"), body.index('CreateDirectory "$INSTDIR\\profiles"'))
+
 
 class PayloadVerifyTests(unittest.TestCase):
     def test_verify_payload_file_checks_size_and_sha(self):

@@ -851,6 +851,7 @@ def build_installer(args: argparse.Namespace) -> dict:
     )
     (stage / "bin" / "pymobiledevice3.cmd").write_bytes(pmd3_cmd.encode("ascii"))
     normalize_batch_files(stage)
+    (stage / "profiles").mkdir(parents=True, exist_ok=True)
     assert_stage_complete(stage)
 
     # Copy 7z alongside NSIS plugin dir for extracting core-payload.7z

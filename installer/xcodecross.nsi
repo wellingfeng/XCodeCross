@@ -107,6 +107,7 @@ Section "-Core" SecCore
     Abort
   ${EndIf}
 
+  CreateDirectory "$INSTDIR\profiles"
   WriteRegStr HKCU "Software\XCodeCross" "InstallDir" "$INSTDIR"
 
   DetailPrint "正在配置当前用户 PATH..."
