@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -135,6 +136,37 @@ class FilterAndCopyTests(unittest.TestCase):
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_bytes(b"stub")
             bi.assert_stage_complete(stage)
+
+
+class ToolLookupTests(unittest.TestCase):
+    def test_find_seven_zip_skips_shim_without_dll(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            shim_dir = base / "shim"
+            real_dir = base / "real"
+            shim_dir.mkdir()
+            real_dir.mkdir()
+            shim_exe = shim_dir / "7z.exe"
+            shim_exe.write_bytes(b"shim")
+            shim_exe.chmod(0o755)
+            real_exe = real_dir / "7z.exe"
+            real_exe.write_bytes(b"real")
+            real_exe.chmod(0o755)
+            (real_dir / "7z.dll").write_bytes(b"dll")
+            env = {
+                "PATH": str(shim_dir) + os.pathsep + str(real_dir),
+                "ChocolateyInstall": str(base / "no-choco"),
+            }
+            with unittest.mock.patch.dict(os.environ, env):
+                found = bi.find_seven_zip()
+            self.assertEqual(found, real_exe.resolve())
+
+    def test_find_seven_zip_explicit_shim_rejected(self):
+        with tempfile.TemporaryDirectory() as td:
+            shim = Path(td) / "7z.exe"
+            shim.write_bytes(b"shim")
+            with self.assertRaises(FileNotFoundError):
+                bi.find_seven_zip(str(shim))
 
 
 class PayloadVerifyTests(unittest.TestCase):

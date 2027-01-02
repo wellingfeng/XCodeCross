@@ -406,10 +406,38 @@ def find_tool(explicit: str | None, names: tuple[str, ...], extra_dirs: tuple[Pa
 
 
 def find_seven_zip(explicit: str | None = None) -> Path:
-    return find_tool(
-        explicit,
-        ("7z.exe", "7z"),
-        (Path(r"C:\Program Files\7-Zip"), Path(r"C:\Program Files (x86)\7-Zip")),
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(Path(explicit))
+        w = shutil.which(explicit)
+        if w:
+            candidates.append(Path(w))
+    else:
+        for d in os.environ.get("PATH", "").split(os.pathsep):
+            if d:
+                candidates.extend(Path(d) / n for n in ("7z.exe", "7z"))
+        candidates.extend(
+            [
+                Path(r"C:\Program Files\7-Zip\7z.exe"),
+                Path(r"C:\Program Files (x86)\7-Zip\7z.exe"),
+            ]
+        )
+        choco = Path(os.environ.get("ChocolateyInstall", r"C:\ProgramData\chocolatey"))
+        for sub in ("tools", "lib"):
+            root = choco / sub
+            if root.is_dir():
+                candidates.extend(sorted(root.glob("7z*/**/7z.exe")))
+    seen: set[str] = set()
+    for p in candidates:
+        key = str(p).lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        if p.is_file() and (p.parent / "7z.dll").is_file():
+            return p.resolve()
+    raise FileNotFoundError(
+        "Could not locate 7z.exe with an adjacent 7z.dll (Chocolatey shims without 7z.dll are skipped); "
+        "install full 7-Zip or pass --seven-zip <path-to-7z.exe>."
     )
 
 
