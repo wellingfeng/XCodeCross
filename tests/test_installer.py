@@ -168,6 +168,25 @@ class ToolLookupTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 bi.find_seven_zip(str(shim))
 
+    def test_cleanup_embed_runtime_never_deletes_top_level_scripts(self):
+        with tempfile.TemporaryDirectory() as td:
+            stage = Path(td) / "stage"
+            src_scripts = stage / "scripts"
+            src_scripts.mkdir(parents=True)
+            marker = src_scripts / "register-xcross-associations.bat"
+            marker.write_bytes(b"@echo off\r\n")
+            rt_dir = stage / "runtime" / "python"
+            pip_scripts = rt_dir / "Scripts"
+            pip_scripts.mkdir(parents=True)
+            (pip_scripts / "pymobiledevice3.exe").write_bytes(b"stub")
+            sp = rt_dir / "Lib" / "site-packages"
+            (sp / "__pycache__").mkdir(parents=True)
+            (sp / "__pycache__" / "x.pyc").write_bytes(b"c")
+            bi.cleanup_embed_runtime_artifacts(rt_dir)
+            self.assertTrue(marker.is_file(), "top-level stage/scripts must survive runtime cleanup")
+            self.assertFalse(pip_scripts.exists())
+            self.assertFalse((sp / "__pycache__").exists())
+
 
 class PayloadVerifyTests(unittest.TestCase):
     def test_verify_payload_file_checks_size_and_sha(self):

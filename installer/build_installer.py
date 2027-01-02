@@ -573,6 +573,26 @@ def stage_binaries(repo: Path, stage: Path) -> None:
     shutil.copy2(host_exe, ide_bin / "xcross-ide-host.exe")
 
 
+def cleanup_embed_runtime_artifacts(rt_dir: Path) -> None:
+    rt_root = rt_dir.resolve()
+    for scripts_dir in (
+        rt_root / "Scripts",
+        rt_root / "bin",
+        rt_root / "Lib" / "Scripts",
+        rt_root / "Lib" / "site-packages" / "Scripts",
+    ):
+        resolved = scripts_dir.resolve()
+        if rt_root not in resolved.parents:
+            raise RuntimeError(f"Refusing to clean directory outside runtime python: {resolved}")
+        if resolved.is_dir():
+            shutil.rmtree(resolved)
+    for p in sorted(rt_root.rglob("__pycache__"), reverse=True):
+        if p.is_dir():
+            shutil.rmtree(p, ignore_errors=True)
+    for p in rt_root.rglob("*.pyc"):
+        p.unlink(missing_ok=True)
+
+
 def stage_python_runtime(stage: Path, work: Path, args: argparse.Namespace) -> dict:
     cache_dir = work / "downloads"
     embed_zip = download_verified(args.python_url, cache_dir / Path(args.python_url).name, args.python_sha256)
@@ -644,20 +664,9 @@ def stage_python_runtime(stage: Path, work: Path, args: argparse.Namespace) -> d
     (site_dir / "sitecustomize.py").write_text(sitecustomize, encoding="utf-8")
 
     # Remove pip-generated launcher .exe / scripts pointing to the build machine's venv,
-    # and bytecode caches that reference absolute build paths.
-    for scripts_dir in (rt_dir / "Scripts", rt_dir / "Lib" / "Scripts", stage / "Scripts", rt_dir / "bin"):
-        if scripts_dir.exists():
-            shutil.rmtree(scripts_dir)
-    for p in sorted(rt_dir.rglob("__pycache__"), reverse=True):
-        if p.is_dir():
-            shutil.rmtree(p, ignore_errors=True)
-    for p in rt_dir.rglob("*.pyc"):
-        p.unlink(missing_ok=True)
-
-    for script_name in ("Scripts", "bin"):
-        extra = stage / "runtime" / script_name
-        if extra.exists():
-            shutil.rmtree(extra)
+    # and bytecode caches that reference absolute build paths. Never touch top-level stage/scripts
+    # (Windows paths are case-insensitive, so stage/Scripts would delete stage/scripts).
+    cleanup_embed_runtime_artifacts(rt_dir)
 
     return {"python_base": str(base_py), "python_dir": str(rt_dir)}
 
